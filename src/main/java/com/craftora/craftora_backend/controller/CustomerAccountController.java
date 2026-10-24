@@ -52,14 +52,30 @@ public class CustomerAccountController {
     public List<CartLineResponse> saveCart(Authentication auth, @RequestBody List<CartLineRequest> updates) {
         CustomerAccount account = customer(auth);
         if (updates.size() > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cart has too many items.");
+        
         cart.deleteAllByCustomerId(account.getId());
+        cart.flush();
+
+        java.util.Map<String, CartLineRequest> uniqueLines = new java.util.LinkedHashMap<>();
         for (CartLineRequest line : updates) {
             if (line.quantity() < 1 || line.quantity() > 99) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cart quantity must be between 1 and 99.");
-            Product product = products.findById(line.productId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "A cart product is no longer available."));
             String color = line.selectedColor() == null || line.selectedColor().isBlank() ? "Default" : line.selectedColor().trim();
             if (color.length() > 80) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected color is too long.");
-            cart.save(new CustomerCartItem(account, product, line.quantity(), color));
+            String key = line.productId() + "::" + color.toLowerCase();
+            if (uniqueLines.containsKey(key)) {
+                CartLineRequest existing = uniqueLines.get(key);
+                uniqueLines.put(key, new CartLineRequest(line.productId(), Math.min(99, existing.quantity() + line.quantity()), color));
+            } else {
+                uniqueLines.put(key, new CartLineRequest(line.productId(), line.quantity(), color));
+            }
         }
+
+        for (CartLineRequest line : uniqueLines.values()) {
+            Product product = products.findById(line.productId()).orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "A cart product is no longer available."));
+            cart.save(new CustomerCartItem(account, product, line.quantity(), line.selectedColor()));
+        }
+        cart.flush();
+
         return cart.findAllByCustomerId(account.getId()).stream()
                 .map(item -> new CartLineResponse(product(item.getProduct()), item.getQuantity(), item.getSelectedColor())).toList();
     }
@@ -107,6 +123,28 @@ public class CustomerAccountController {
         addresses.delete(address);
         if (wasDefault) addresses.findAllByCustomer_IdOrderByDefaultAddressDescIdDesc(customerId).stream().findFirst()
                 .ifPresent(next -> { next.setDefaultAddress(true); addresses.save(next); });
+    }
+
+    @PutMapping("/addresses/{id}/default")
+    @Transactional
+    public List<AddressResponse> setDefaultAddress(Authentication auth, @PathVariable Long id) {
+        Long customerId = customer(auth).getId();
+        List<CustomerAddress> all = addresses.findAllByCustomer_IdOrderByDefaultAddressDescIdDesc(customerId);
+        boolean found = false;
+        for (CustomerAddress address : all) {
+            if (address.getId().equals(id)) {
+                address.setDefaultAddress(true);
+                found = true;
+            } else {
+                address.setDefaultAddress(false);
+            }
+        }
+        if (!found) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Address not found.");
+        }
+        addresses.saveAll(all);
+        return addresses.findAllByCustomer_IdOrderByDefaultAddressDescIdDesc(customerId).stream()
+                .map(this::addressResponse).toList();
     }
 
     private CustomerAccount customer(Authentication auth) { return (CustomerAccount) auth.getPrincipal(); }

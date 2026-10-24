@@ -69,6 +69,20 @@ public class ProductController {
         product.setId(null);
         product.setName(product.getName().trim());
         product.setCategory(product.getCategory().trim());
+        if (product.getSlug() == null || product.getSlug().isBlank()) {
+            product.setSlug(resolveUniqueSlug(product.getName(), null));
+        } else {
+            product.setSlug(resolveUniqueSlug(product.getSlug(), null));
+        }
+        if (product.getRating() == null) {
+            product.setRating(new java.math.BigDecimal("5.0"));
+        }
+        if (product.getInStock() == null) {
+            product.setInStock(true);
+        }
+        if (product.getFeatured() == null) {
+            product.setFeatured(false);
+        }
         product.setImages(new java.util.ArrayList<>());
         for (int index = 0; index < images.size(); index++) {
             String imageUrl = imageStorageService.store(images.get(index));
@@ -97,8 +111,19 @@ public class ProductController {
         product.setDimensions(changes.getDimensions());
         product.setWeightGrams(changes.getWeightGrams());
         product.setAvailableColors(changes.getAvailableColors());
-        product.setFeatured(changes.getFeatured());
-        product.setInStock(changes.getInStock());
+        product.setFeatured(changes.getFeatured() != null ? changes.getFeatured() : false);
+        product.setInStock(changes.getInStock() != null ? changes.getInStock() : true);
+        if (changes.getBadge() != null) {
+            product.setBadge(changes.getBadge());
+        }
+        if (changes.getRating() != null) {
+            product.setRating(changes.getRating());
+        }
+        if (changes.getSlug() != null && !changes.getSlug().isBlank()) {
+            product.setSlug(resolveUniqueSlug(changes.getSlug(), id));
+        } else if (product.getSlug() == null || product.getSlug().isBlank() || !product.getName().equalsIgnoreCase(changes.getName())) {
+            product.setSlug(resolveUniqueSlug(changes.getName(), id));
+        }
         if (images != null && !images.isEmpty()) {
             for (ProductImage current : product.getImages()) imageStorageService.delete(current.getImageUrl());
             product.getImages().clear();
@@ -109,6 +134,18 @@ public class ProductController {
             }
         }
         return ResponseEntity.ok(productRepository.save(product));
+    }
+
+    private String resolveUniqueSlug(String candidateBase, Long currentId) {
+        String base = Product.generateSlug(candidateBase);
+        String candidate = base;
+        int counter = 1;
+        while (currentId == null
+                ? productRepository.existsBySlug(candidate)
+                : productRepository.existsBySlugAndIdNot(candidate, currentId)) {
+            candidate = base + "-" + (++counter);
+        }
+        return candidate;
     }
 
     @DeleteMapping("/{id}")

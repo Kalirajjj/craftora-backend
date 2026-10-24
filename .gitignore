@@ -1,8 +1,26 @@
 HELP.md
 target/
+build/
 .mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+logs/
+**/logs/
+
+# Uploads & local data
+uploads/
+**/uploads/
+quote-attachments/
+scratch.jsh
+*.jsh
 
 ### STS ###
 .apt_generated

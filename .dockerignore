@@ -1,0 +1,10 @@
+target/
+build/
+.git
+.idea
+*.iml
+.mvn/wrapper/maven-wrapper.jar
+logs/
+microservices/*/target/
+microservices/*/build/
+microservices/*/logs/

@@ -1,0 +1,222 @@
+# Render Blueprint configuration for Craftora 3D Microservices
+# Documentation: https://render.com/docs/blueprint-spec
+services:
+  # ============================================================================
+  # 1. API Gateway (Public Web Service - Single Entrypoint)
+  # ============================================================================
+  - type: web
+    name: api-gateway
+    runtime: docker
+    dockerContext: ./microservices/api-gateway
+    dockerfilePath: ./microservices/api-gateway/Dockerfile
+    plan: starter
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: USER_SERVICE_URL
+        value: http://user-service:8080
+      - key: PRODUCT_SERVICE_URL
+        value: http://product-service:8080
+      - key: CART_SERVICE_URL
+        value: http://cart-service:8080
+      - key: ORDER_SERVICE_URL
+        value: http://order-service:8080
+      - key: PAYMENT_SERVICE_URL
+        value: http://payment-service:8080
+      - key: INVENTORY_SERVICE_URL
+        value: http://inventory-service:8080
+      - key: APP_CORS_ALLOWED_ORIGINS
+        value: http://localhost:4200
+      - key: LOG_STRUCTURED_CONSOLE
+        value: ecs
+
+  # ============================================================================
+  # 2. User Service
+  # Note: Can be changed to 'type: pserv' (private service) on paid Render plans.
+  # ============================================================================
+  - type: web
+    name: user-service
+    runtime: docker
+    dockerContext: ./microservices/user-service
+    dockerfilePath: ./microservices/user-service/Dockerfile
+    plan: starter
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPRING_DATASOURCE_URL
+        value: jdbc:postgresql://<DB_HOST>:5432/craftora_users
+      - key: SPRING_DATASOURCE_USERNAME
+        value: craftora_users_user
+      - key: SPRING_DATASOURCE_PASSWORD
+        value: <DB_PASSWORD>
+      - key: APP_CORS_ALLOWED_ORIGINS
+        value: http://localhost:4200,http://localhost:8080
+      - key: CRAFTORA_MAIL_HOST
+        value: smtp-relay.brevo.com
+      - key: CRAFTORA_MAIL_PORT
+        value: "587"
+      - key: CRAFTORA_MAIL_USERNAME
+        value: <SMTP_USERNAME>
+      - key: CRAFTORA_MAIL_PASSWORD
+        value: <SMTP_PASSWORD>
+      - key: CRAFTORA_MAIL_FROM
+        value: craftora3d@gmail.com
+      - key: CRAFTORA_FRONTEND_URL
+        value: http://localhost:4200
+
+  # ============================================================================
+  # 3. Product Service
+  # Note: Can be changed to 'type: pserv' (private service) on paid Render plans.
+  # ============================================================================
+  - type: web
+    name: product-service
+    runtime: docker
+    dockerContext: ./microservices/product-service
+    dockerfilePath: ./microservices/product-service/Dockerfile
+    plan: starter
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPRING_DATASOURCE_URL
+        value: jdbc:postgresql://<DB_HOST>:5432/craftora_products
+      - key: SPRING_DATASOURCE_USERNAME
+        value: craftora_products_user
+      - key: SPRING_DATASOURCE_PASSWORD
+        value: <DB_PASSWORD>
+      - key: APP_CORS_ALLOWED_ORIGINS
+        value: http://localhost:4200,http://localhost:8080
+      - key: CRAFTORA_UPLOAD_DIR
+        value: uploads
+
+  # ============================================================================
+  # 4. Cart Service
+  # Note: Can be changed to 'type: pserv' (private service) on paid Render plans.
+  # ============================================================================
+  - type: web
+    name: cart-service
+    runtime: docker
+    dockerContext: ./microservices/cart-service
+    dockerfilePath: ./microservices/cart-service/Dockerfile
+    plan: starter
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPRING_DATASOURCE_URL
+        value: jdbc:postgresql://<DB_HOST>:5432/craftora_cart
+      - key: SPRING_DATASOURCE_USERNAME
+        value: craftora_cart_user
+      - key: SPRING_DATASOURCE_PASSWORD
+        value: <DB_PASSWORD>
+      - key: PRODUCT_SERVICE_URL
+        value: http://product-service:8080
+      - key: APP_CORS_ALLOWED_ORIGINS
+        value: http://localhost:4200,http://localhost:8080
+
+  # ============================================================================
+  # 5. Order Service
+  # Note: Can be changed to 'type: pserv' (private service) on paid Render plans.
+  # ============================================================================
+  - type: web
+    name: order-service
+    runtime: docker
+    dockerContext: ./microservices/order-service
+    dockerfilePath: ./microservices/order-service/Dockerfile
+    plan: starter
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPRING_DATASOURCE_URL
+        value: jdbc:postgresql://<DB_HOST>:5432/craftora_orders
+      - key: SPRING_DATASOURCE_USERNAME
+        value: craftora_orders_user
+      - key: SPRING_DATASOURCE_PASSWORD
+        value: <DB_PASSWORD>
+      - key: INVENTORY_SERVICE_URL
+        value: http://inventory-service:8080
+      - key: PAYMENT_SERVICE_URL
+        value: http://payment-service:8080
+      - key: INTERNAL_SERVICE_SECRET
+        value: <INTERNAL_SERVICE_SECRET>
+      - key: CRAFTORA_QUOTE_UPLOAD_DIR
+        value: quote-attachments
+      - key: CRAFTORA_MAIL_HOST
+        value: smtp-relay.brevo.com
+      - key: CRAFTORA_MAIL_PORT
+        value: "587"
+      - key: CRAFTORA_MAIL_USERNAME
+        value: <SMTP_USERNAME>
+      - key: CRAFTORA_MAIL_PASSWORD
+        value: <SMTP_PASSWORD>
+      - key: CRAFTORA_MAIL_FROM
+        value: craftora3d@gmail.com
+      - key: CRAFTORA_FRONTEND_URL
+        value: http://localhost:4200
+      - key: APP_CORS_ALLOWED_ORIGINS
+        value: http://localhost:4200,http://localhost:8080
+
+  # ============================================================================
+  # 6. Payment Service
+  # Note: Can be changed to 'type: pserv' (private service) on paid Render plans.
+  # ============================================================================
+  - type: web
+    name: payment-service
+    runtime: docker
+    dockerContext: ./microservices/payment-service
+    dockerfilePath: ./microservices/payment-service/Dockerfile
+    plan: starter
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPRING_DATASOURCE_URL
+        value: jdbc:postgresql://<DB_HOST>:5432/craftora_payments
+      - key: SPRING_DATASOURCE_USERNAME
+        value: craftora_payments_user
+      - key: SPRING_DATASOURCE_PASSWORD
+        value: <DB_PASSWORD>
+      - key: ORDER_SERVICE_URL
+        value: http://order-service:8080
+      - key: INTERNAL_SERVICE_SECRET
+        value: <INTERNAL_SERVICE_SECRET>
+      - key: PAYMENT_PROVIDER
+        value: RAZORPAY
+      - key: PAYMENT_WEBHOOK_SECRET
+        value: <PAYMENT_WEBHOOK_SECRET>
+      - key: RAZORPAY_KEY_ID
+        value: <RAZORPAY_KEY_ID>
+      - key: RAZORPAY_KEY_SECRET
+        value: <RAZORPAY_KEY_SECRET>
+      - key: PAYMENT_MOCK_ENABLED
+        value: "false"
+      - key: APP_CORS_ALLOWED_ORIGINS
+        value: http://localhost:4200,http://localhost:8080
+
+  # ============================================================================
+  # 7. Inventory Service
+  # Note: Can be changed to 'type: pserv' (private service) on paid Render plans.
+  # ============================================================================
+  - type: web
+    name: inventory-service
+    runtime: docker
+    dockerContext: ./microservices/inventory-service
+    dockerfilePath: ./microservices/inventory-service/Dockerfile
+    plan: starter
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPRING_DATASOURCE_URL
+        value: jdbc:postgresql://<DB_HOST>:5432/craftora_inventory
+      - key: SPRING_DATASOURCE_USERNAME
+        value: craftora_inventory_user
+      - key: SPRING_DATASOURCE_PASSWORD
+        value: <DB_PASSWORD>
+      - key: APP_CORS_ALLOWED_ORIGINS
+        value: http://localhost:4200,http://localhost:8080
+      - key: INVENTORY_RESERVATION_EXPIRY_MINUTES
+        value: "15"

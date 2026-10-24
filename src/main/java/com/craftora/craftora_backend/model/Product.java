@@ -54,11 +54,64 @@ public class Product {
     @Column(name = "color", nullable = false)
     private List<String> availableColors = new ArrayList<>();
 
+    @Column(name = "created_at", updatable = false)
+    private java.time.LocalDateTime createdAt;
+
     @OneToMany(mappedBy = "product", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("displayOrder ASC")
     private List<ProductImage> images = new ArrayList<>();
 
     public Product() {}
+
+    @PrePersist
+    public void prePersist() {
+        if (this.createdAt == null) {
+            this.createdAt = java.time.LocalDateTime.now();
+        }
+        if (this.slug == null || this.slug.isBlank()) {
+            this.slug = generateSlug(this.name);
+        }
+        if (this.rating == null) {
+            this.rating = new BigDecimal("5.0");
+        }
+        if (this.inStock == null) {
+            this.inStock = true;
+        }
+        if (this.featured == null) {
+            this.featured = false;
+        }
+    }
+
+    @PreUpdate
+    public void preUpdate() {
+        if (this.slug == null || this.slug.isBlank()) {
+            this.slug = generateSlug(this.name);
+        }
+        if (this.rating == null) {
+            this.rating = new BigDecimal("5.0");
+        }
+        if (this.inStock == null) {
+            this.inStock = true;
+        }
+        if (this.featured == null) {
+            this.featured = false;
+        }
+    }
+
+    public static String generateSlug(String input) {
+        if (input == null || input.isBlank()) {
+            return "product-" + System.currentTimeMillis();
+        }
+        String normalized = java.text.Normalizer.normalize(input, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "")
+                .toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[^a-z0-9]+", "-")
+                .replaceAll("^-+|-+$", "");
+        if (normalized.isBlank()) {
+            return "product-" + System.currentTimeMillis();
+        }
+        return normalized;
+    }
 
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
@@ -113,4 +166,7 @@ public class Product {
         image.setProduct(this);
         images.add(image);
     }
+
+    public java.time.LocalDateTime getCreatedAt() { return createdAt; }
+    public void setCreatedAt(java.time.LocalDateTime createdAt) { this.createdAt = createdAt; }
 }

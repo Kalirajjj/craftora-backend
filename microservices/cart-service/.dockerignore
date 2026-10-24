@@ -1,0 +1,7 @@
+target/
+build/
+.git
+.idea
+*.iml
+.mvn/wrapper/maven-wrapper.jar
+logs/

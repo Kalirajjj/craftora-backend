@@ -1,0 +1,9 @@
+# docker-compose.dev.yml
+# Use this overlay ONLY when local database debugging or direct port inspection is needed:
+# docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+version: '3.8'
+
+services:
+  postgres:
+    ports:
+      - "5432:5432"
