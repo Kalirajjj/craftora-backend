@@ -52,3 +52,7 @@ build/
 
 # Railway setup secrets (generated passwords, DB dumps)
 railway/.secrets/
+
+# Temporary source bundles used for remote edits
+*-src.zip
+brevo-mail-fix.zip

@@ -21,8 +21,9 @@ Files added for Railway:
 
 ## 0. Before you start
 - Push the latest code to GitHub `main` (including these new files).
-- Railway account at https://railway.com (sign in with GitHub). Running 7 Java services needs the
-  **Hobby plan** (card required, $5/month includes $5 usage; expect roughly $20–30/month total for
+- Railway account at https://railway.com (sign in with GitHub), plus the Railway GitHub App installed
+  with access to `craftora-backend` (Connect Repo → Configure GitHub App). The trial caps a project at
+  ~5 services, so running 7 Java services needs the **Hobby plan** (Visa/Mastercard; RuPay is refused) (card required, $5/month includes $5 usage; expect roughly $20–30/month total for
   7 JVMs + Postgres — check the usage page after the first few days).
 
 ## 1. Create the project and the database
@@ -55,8 +56,10 @@ Names must be exactly: `api-gateway`, `user-service`, `product-service`, `cart-s
 1. **+ Create → Empty Service**, rename it (e.g. `user-service`).
 2. **Settings → Source → Connect Repo** → `Kalirajjj/craftora-backend`, branch `main`.
 3. **Settings → Root Directory** → `/microservices/user-service`
-4. **Settings → Config-as-code → Railway config file** → `/microservices/user-service/railway.json`
-   (the config path is absolute, it does not follow the root directory).
+4. **Settings → Build**: Builder **Dockerfile**, Dockerfile Path `/microservices/user-service/Dockerfile`,
+   Watch Paths `/microservices/user-service/**`. For `api-gateway` also set **Deploy → Healthcheck Path**
+   `/actuator/health`. (Railway stopped accepting `railway.json` config files for new services in
+   Aug 2026, so these are set in the dashboard; the `railway.json` files just document the same values.)
 5. **Variables → Raw Editor** → paste that service's block from `railway-variables.txt`, fill any
    `<FILL_IN>` (Brevo SMTP login/key, Razorpay **live** keys, webhook secret, Cloudinary).
 6. Volumes (right-click the service → **Attach volume**):
