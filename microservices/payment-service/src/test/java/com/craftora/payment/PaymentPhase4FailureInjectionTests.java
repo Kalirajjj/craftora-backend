@@ -210,17 +210,17 @@ class PaymentPhase4FailureInjectionTests {
 
         String eventId = "evt_dup_phase4_" + UUID.randomUUID().toString().substring(0, 8);
         String payload = String.format(
-                "{\"event_id\":\"%s\",\"event\":\"payment.success\",\"payment_id\":\"pay_dup_p4\",\"order_id\":%d,\"payment_order_id\":\"%s\",\"amount\":120.00}",
+                "{\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_dup_p4\",\"order_id\":\"%3$s\",\"amount\":12000}}}}",
                 eventId, orderId, orderResp.getPaymentOrderId());
 
         byte[] rawBytes = payload.getBytes(StandardCharsets.UTF_8);
         String validSig = calculateSignature(rawBytes);
 
         // First delivery
-        paymentService.processWebhook(rawBytes, validSig);
+        paymentService.processWebhook(rawBytes, validSig, eventId);
 
         // Second duplicate delivery
-        paymentService.processWebhook(rawBytes, validSig);
+        paymentService.processWebhook(rawBytes, validSig, eventId);
 
         // Verify only 1 outbox event exists for this webhook event
         List<PaymentOutbox> outboxList = paymentOutboxRepository.findByAggregateId(String.valueOf(orderId));

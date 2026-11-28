@@ -36,6 +36,10 @@ public interface ProductReviewRepository extends JpaRepository<ProductReview, Lo
     @Query("SELECT r.rating, COUNT(r) FROM ProductReview r WHERE r.productId = :productId AND r.status = :status GROUP BY r.rating")
     List<Object[]> countRatingsByProductIdAndStatus(@Param("productId") String productId, @Param("status") ReviewStatus status);
 
+    /** Rows of [productId, averageRating, reviewCount] for every product with reviews in this status. */
+    @Query("SELECT r.productId, AVG(r.rating), COUNT(r) FROM ProductReview r WHERE r.status = :status GROUP BY r.productId")
+    List<Object[]> ratingStatsByStatus(@Param("status") ReviewStatus status);
+
     Page<ProductReview> findAllByOrderByCreatedAtDesc(Pageable pageable);
 
     Page<ProductReview> findByStatusOrderByCreatedAtDesc(ReviewStatus status, Pageable pageable);

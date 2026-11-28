@@ -1,6 +1,5 @@
 package com.craftora.payment.controller;
 
-import com.craftora.payment.model.PaymentRequestDto;
 import com.craftora.payment.model.PaymentTransaction;
 import com.craftora.payment.service.PaymentService;
 import jakarta.validation.Valid;
@@ -57,14 +56,14 @@ public class PaymentController {
         return ResponseEntity.ok(response);
     }
 
+    /** Internal: only order-service creates payment orders (with the server-calculated amount). */
     @PostMapping("/create-order")
     public ResponseEntity<?> createPaymentOrder(
-            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @RequestHeader(value = "X-User-Role", required = false) String userRoleHeader,
             @Valid @RequestBody com.craftora.payment.model.CreatePaymentOrderDto request) {
-        if (userIdHeader != null && !userIdHeader.isBlank()) {
-            try {
-                request.setCustomerAccountId(Long.parseLong(userIdHeader));
-            } catch (NumberFormatException ignored) {}
+        if (userRoleHeader != null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", "Forbidden: payment orders are created by checkout only"));
         }
         var response = paymentService.createPaymentOrder(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
@@ -74,32 +73,11 @@ public class PaymentController {
     public ResponseEntity<?> handleWebhook(
             @RequestHeader(value = "X-Razorpay-Signature", required = false) String rzpSignature,
             @RequestHeader(value = "X-Webhook-Signature", required = false) String customSignature,
+            @RequestHeader(value = "X-Razorpay-Event-Id", required = false) String eventIdHeader,
             @RequestBody byte[] rawPayload) {
         String signature = rzpSignature != null && !rzpSignature.isBlank() ? rzpSignature : customSignature;
-        var result = paymentService.processWebhook(rawPayload, signature);
+        var result = paymentService.processWebhook(rawPayload, signature, eventIdHeader);
         return ResponseEntity.ok(result);
-    }
-
-    @PostMapping("/process")
-    public ResponseEntity<?> processPayment(
-            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
-            @RequestHeader(value = "X-User-Role", required = false) String userRoleHeader,
-            @Valid @RequestBody PaymentRequestDto request) {
-        if (userIdHeader == null || userIdHeader.isBlank()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of("error", "Unauthorized: Valid user identity required to process payment"));
-        }
-        try {
-            Long authenticatedUserId = Long.parseLong(userIdHeader);
-            // Enforce authenticated user ID to prevent customer identity spoofing
-            request.setCustomerAccountId(authenticatedUserId);
-        } catch (NumberFormatException e) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(Map.of("error", "Invalid user ID format"));
-        }
-
-        PaymentTransaction tx = paymentService.processPayment(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(tx);
     }
 
     @GetMapping("/{id}")
@@ -158,12 +136,21 @@ public class PaymentController {
     @GetMapping("/order/{orderId}/status")
     public ResponseEntity<?> getPaymentStatusByOrderId(
             @PathVariable Long orderId,
-            @RequestHeader(value = "X-Gateway-Auth", required = false) String gatewayAuthHeader) {
+            @RequestHeader(value = "X-User-Id", required = false) String userIdHeader,
+            @RequestHeader(value = "X-User-Role", required = false) String userRoleHeader) {
         var opt = paymentService.getPaymentStatusByOrderId(orderId);
         if (opt.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
         PaymentTransaction tx = opt.get();
+        // Internal callers (no user role) and admins may read any order; customers only their own.
+        if (userRoleHeader != null && !userRoleHeader.contains("ROLE_ADMIN")) {
+            if (userIdHeader == null || tx.getCustomerAccountId() == null
+                    || !userIdHeader.trim().equals(String.valueOf(tx.getCustomerAccountId()))) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("error", "Forbidden: not your order"));
+            }
+        }
         return ResponseEntity.ok(Map.of(
                 "orderId", tx.getOrderId(),
                 "paymentOrderId", tx.getPaymentOrderId() != null ? tx.getPaymentOrderId() : "",
@@ -206,10 +193,6 @@ public class PaymentController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(Map.of("error", "Forbidden: Admin role required for refunding payments"));
         }
-        var refunded = paymentService.refundPayment(id);
-        if (refunded.isPresent()) {
-            return ResponseEntity.ok(refunded.get());
-        }
-        return ResponseEntity.badRequest().body(Map.of("error", "Unable to refund payment or payment not eligible for refund"));
+        return ResponseEntity.ok(paymentService.refundPayment(id));
     }
 }

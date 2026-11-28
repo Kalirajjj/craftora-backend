@@ -26,6 +26,7 @@ public class OrderOutboxWorker {
     private final OrderOutboxRepository orderOutboxRepository;
     private final RestClient inventoryRestClient;
     private final ObjectMapper objectMapper;
+    private AdminOrderEmailService adminOrderEmailService;
 
     @Autowired
     public OrderOutboxWorker(
@@ -40,6 +41,12 @@ public class OrderOutboxWorker {
         this.orderOutboxRepository = orderOutboxRepository;
         this.inventoryRestClient = inventoryRestClient;
         this.objectMapper = new ObjectMapper();
+    }
+
+    /** Optional so the test constructors keep working; Spring always provides it at runtime. */
+    @Autowired(required = false)
+    public void setAdminOrderEmailService(AdminOrderEmailService adminOrderEmailService) {
+        this.adminOrderEmailService = adminOrderEmailService;
     }
 
     @Scheduled(fixedDelayString = "${order.outbox.poll-interval-ms:2000}")
@@ -139,6 +146,24 @@ public class OrderOutboxWorker {
                         .retrieve()
                         .toBodilessEntity();
             }
+        } else if ("INVENTORY_RESTOCK".equalsIgnoreCase(eventType)) {
+            // A paid order was cancelled before shipping: put its committed stock back on the shelf
+            if (json.has("reservationIds") && json.get("reservationIds").isArray()) {
+                for (JsonNode resNode : json.get("reservationIds")) {
+                    Long resId = resNode.asLong();
+                    inventoryRestClient.post()
+                            .uri("/api/inventory/reservations/" + resId + "/restock")
+                            .retrieve()
+                            .toBodilessEntity();
+                    log.info("Outbox restocked inventory reservation id={} for orderId={}", resId, aggregateId);
+                }
+            }
+        } else if (AdminOrderEmailService.EVENT_TYPE.equalsIgnoreCase(eventType)) {
+            // "New order received" email to the admin team. Throwing here makes the row retry later.
+            if (adminOrderEmailService == null) {
+                throw new IllegalStateException("Admin order email service is not available");
+            }
+            adminOrderEmailService.sendNewOrderEmail(Long.valueOf(aggregateId));
         } else {
             log.warn("Unknown order outbox event type: {}", eventType);
         }

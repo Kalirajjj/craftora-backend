@@ -19,7 +19,22 @@ public class CustomerAuthController {
     @ResponseStatus(HttpStatus.CREATED)
     public Message register(@RequestBody RegisterRequest request) {
         accounts.register(request.email(), request.password(), request.fullName(), request.phone());
-        return new Message("Check your email and follow the verification link to activate your account.");
+        return new Message("We’ve sent a link to " + (request.email() == null ? "your email" : request.email().trim())
+                + ". Open it to set your password and finish creating your account.");
+    }
+
+    /** Email link page: name and email of the account being set up. */
+    @PostMapping("/registration-info")
+    public RegistrationInfo registrationInfo(@RequestBody TokenRequest request) {
+        var customer = accounts.pendingRegistration(request.token());
+        return new RegistrationInfo(customer.getFullName(), customer.getEmail());
+    }
+
+    /** Email link page: set a password, confirm the account and sign in. */
+    @PostMapping("/complete-registration")
+    public LoginResponse completeRegistration(@RequestBody ResetPasswordRequest request) {
+        var result = accounts.completeRegistration(request.token(), request.password());
+        return new LoginResponse(result.token(), customer(result.customer()));
     }
 
     @PostMapping("/login")
@@ -75,4 +90,5 @@ public class CustomerAuthController {
     public record CustomerResponse(Long id, String email, String fullName, String phone, boolean verified) {}
     public record LoginResponse(String token, CustomerResponse customer) {}
     public record Message(String message) {}
+    public record RegistrationInfo(String fullName, String email) {}
 }

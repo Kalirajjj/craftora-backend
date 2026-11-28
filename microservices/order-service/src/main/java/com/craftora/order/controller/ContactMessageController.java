@@ -51,7 +51,10 @@ public class ContactMessageController {
 
     // Admin: List messages with filter (ALL, UNREAD, READ) and summary counts
     @GetMapping("/admin/messages")
-    public MessagesListResponse getAdminMessages(@RequestParam(defaultValue = "ALL") String filter) {
+    public MessagesListResponse getAdminMessages(
+            @RequestHeader(value = "X-User-Role", required = false) String adminRoleHeader,
+            @RequestParam(defaultValue = "ALL") String filter) {
+        requireAdmin(adminRoleHeader);
         List<ContactMessage> list;
         String normalizedFilter = filter.toUpperCase();
 
@@ -73,8 +76,10 @@ public class ContactMessageController {
     // Admin: Toggle or set read status
     @PatchMapping("/admin/messages/{id}/read")
     public ResponseEntity<ContactMessage> updateReadStatus(
+            @RequestHeader(value = "X-User-Role", required = false) String adminRoleHeader,
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, Boolean> body) {
+        requireAdmin(adminRoleHeader);
         ContactMessage message = messageRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Message not found."));
 
@@ -90,7 +95,10 @@ public class ContactMessageController {
 
     // Admin: Delete customer message
     @DeleteMapping("/admin/messages/{id}")
-    public ResponseEntity<Void> deleteMessage(@PathVariable Long id) {
+    public ResponseEntity<Void> deleteMessage(
+            @RequestHeader(value = "X-User-Role", required = false) String adminRoleHeader,
+            @PathVariable Long id) {
+        requireAdmin(adminRoleHeader);
         if (!messageRepository.existsById(id)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Message not found.");
         }
@@ -106,4 +114,10 @@ public class ContactMessageController {
             long unreadCount,
             long readCount
     ) {}
+
+    private static void requireAdmin(String role) {
+        if (!"ROLE_ADMIN".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin access required.");
+        }
+    }
 }

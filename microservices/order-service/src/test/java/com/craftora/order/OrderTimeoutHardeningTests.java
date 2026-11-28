@@ -37,6 +37,9 @@ class OrderTimeoutHardeningTests {
     private CheckoutIdempotencyRepository checkoutIdempotencyRepository;
 
     private OrderService orderService;
+    @Autowired
+    private com.craftora.order.service.OfferService offerService;
+
     private MockRestServiceServer inventoryMockServer;
     private MockRestServiceServer paymentMockServer;
 
@@ -57,6 +60,8 @@ class OrderTimeoutHardeningTests {
                 invBuilder.build(),
                 payBuilder.build()
         );
+        // Checkout prices come from product-service; use a test catalogue
+        orderService.setPricingDependencies(TestProductCatalog.client(), offerService);
     }
 
     @Test
@@ -90,6 +95,8 @@ class OrderTimeoutHardeningTests {
                 .andRespond(withSuccess());
 
         CheckoutRequestDto req = new CheckoutRequestDto();
+
+        req.setCustomerPhone("9876543210");
         req.setCustomerName("Timeout User");
         req.setCustomerEmail("timeout@craftora3d.com");
         req.setShippingAddress("123 Socket Lane");
@@ -135,6 +142,8 @@ class OrderTimeoutHardeningTests {
                         .body("{\"id\":55,\"paymentOrderId\":\"order_rzp_retry_ok\",\"amount\":200.00,\"status\":\"PENDING\"}"));
 
         CheckoutRequestDto req = new CheckoutRequestDto();
+
+        req.setCustomerPhone("9876543210");
         req.setCustomerName("Retry Customer");
         req.setCustomerEmail("retry@craftora3d.com");
         req.setShippingAddress("456 Retry Blvd");
@@ -183,6 +192,8 @@ class OrderTimeoutHardeningTests {
                 .andRespond(withSuccess());
 
         CheckoutRequestDto req = new CheckoutRequestDto();
+
+        req.setCustomerPhone("9876543210");
         req.setCustomerName("Failed Payment User");
         req.setCustomerEmail("failpay@craftora3d.com");
         req.setShippingAddress("789 Downstream St");
@@ -271,6 +282,8 @@ class OrderTimeoutHardeningTests {
                         .body("{\"id\":88,\"paymentOrderId\":\"order_rzp_idempotent_1\",\"amount\":350.00,\"status\":\"PENDING\"}"));
 
         CheckoutRequestDto req = new CheckoutRequestDto();
+
+        req.setCustomerPhone("9876543210");
         req.setCustomerName("Idem Customer");
         req.setCustomerEmail("idem@craftora3d.com");
         req.setShippingAddress("999 Safe Lane");

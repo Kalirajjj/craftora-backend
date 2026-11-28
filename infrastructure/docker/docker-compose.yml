@@ -39,6 +39,8 @@ services:
     expose:
       - "8081"
     environment:
+      PORT: "8081"
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?Set INTERNAL_SERVICE_SECRET in infrastructure/docker/.env}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/craftora_users
       SPRING_DATASOURCE_USERNAME: ${USERS_DB_USER:-craftora_users_user}
       SPRING_DATASOURCE_PASSWORD: ${USERS_DB_PASS:-users_pass_dev}
@@ -66,6 +68,9 @@ services:
     expose:
       - "8082"
     environment:
+      PORT: "8082"
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?Set INTERNAL_SERVICE_SECRET in infrastructure/docker/.env}
+      ORDER_SERVICE_URL: http://order-service:8084
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/craftora_products
       SPRING_DATASOURCE_USERNAME: ${PRODUCTS_DB_USER:-craftora_products_user}
       SPRING_DATASOURCE_PASSWORD: ${PRODUCTS_DB_PASS:-products_pass_dev}
@@ -75,6 +80,10 @@ services:
       LOG_LEVEL_APP: ${LOG_LEVEL_APP:-INFO}
       LOG_STRUCTURED_CONSOLE: ${LOG_STRUCTURED_CONSOLE:-ecs}
       FILE_LOG_THRESHOLD: ${FILE_LOG_THRESHOLD:-ALL}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+      CLOUDINARY_FOLDER: ${CLOUDINARY_FOLDER:-craftora/products}
     volumes:
       - product_uploads:/app/uploads
       - service_logs:/app/logs
@@ -94,6 +103,8 @@ services:
     expose:
       - "8083"
     environment:
+      PORT: "8083"
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?Set INTERNAL_SERVICE_SECRET in infrastructure/docker/.env}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/craftora_cart
       SPRING_DATASOURCE_USERNAME: ${CART_DB_USER:-craftora_cart_user}
       SPRING_DATASOURCE_PASSWORD: ${CART_DB_PASS:-cart_pass_dev}
@@ -124,12 +135,14 @@ services:
     expose:
       - "8084"
     environment:
+      PORT: "8084"
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?Set INTERNAL_SERVICE_SECRET in infrastructure/docker/.env}
+      PRODUCT_SERVICE_URL: http://product-service:8082
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/craftora_orders
       SPRING_DATASOURCE_USERNAME: ${ORDERS_DB_USER:-craftora_orders_user}
       SPRING_DATASOURCE_PASSWORD: ${ORDERS_DB_PASS:-orders_pass_dev}
       INVENTORY_SERVICE_URL: http://inventory-service:8086
       PAYMENT_SERVICE_URL: http://payment-service:8085
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-craftora_internal_secret_dev}
       APP_CORS_ALLOWED_ORIGINS: http://localhost:4200,http://localhost:8080
       LOG_DIR: ${LOG_DIR:-/app/logs}
       LOG_LEVEL_ROOT: ${LOG_LEVEL_ROOT:-INFO}
@@ -137,7 +150,7 @@ services:
       LOG_STRUCTURED_CONSOLE: ${LOG_STRUCTURED_CONSOLE:-ecs}
       FILE_LOG_THRESHOLD: ${FILE_LOG_THRESHOLD:-ALL}
     volumes:
-      - order_uploads:/app/uploads
+      - order_uploads:/app/quote-attachments
       - service_logs:/app/logs
     depends_on:
       postgres:
@@ -157,11 +170,13 @@ services:
     expose:
       - "8085"
     environment:
+      PORT: "8085"
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?Set INTERNAL_SERVICE_SECRET in infrastructure/docker/.env}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?Set PAYMENT_WEBHOOK_SECRET in infrastructure/docker/.env}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/craftora_payments
       SPRING_DATASOURCE_USERNAME: ${PAYMENTS_DB_USER:-craftora_payments_user}
       SPRING_DATASOURCE_PASSWORD: ${PAYMENTS_DB_PASS:-payments_pass_dev}
       ORDER_SERVICE_URL: http://order-service:8084
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-craftora_internal_secret_dev}
       APP_CORS_ALLOWED_ORIGINS: http://localhost:4200,http://localhost:8080
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
@@ -191,6 +206,8 @@ services:
     expose:
       - "8086"
     environment:
+      PORT: "8086"
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?Set INTERNAL_SERVICE_SECRET in infrastructure/docker/.env}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/craftora_inventory
       SPRING_DATASOURCE_USERNAME: ${INVENTORY_DB_USER:-craftora_inventory_user}
       SPRING_DATASOURCE_PASSWORD: ${INVENTORY_DB_PASS:-inventory_pass_dev}
@@ -219,6 +236,8 @@ services:
     ports:
       - "8080:8080"
     environment:
+      PORT: "8080"
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?Set INTERNAL_SERVICE_SECRET in infrastructure/docker/.env}
       USER_SERVICE_URL: http://user-service:8081
       PRODUCT_SERVICE_URL: http://product-service:8082
       CART_SERVICE_URL: http://cart-service:8083

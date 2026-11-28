@@ -88,7 +88,7 @@ class OrderControllerSecurityTests {
 
         // Missing internal token
         ResponseStatusException ex1 = assertThrows(ResponseStatusException.class, () -> {
-            orderController.confirmPayment(customerBOrder.getId(), null, req);
+            orderController.confirmPayment(customerBOrder.getId(), null, null, req);
         });
         assertEquals(403, ex1.getStatusCode().value());
         assertTrue(ex1.getReason().contains("Internal service authorization required"));
@@ -106,7 +106,7 @@ class OrderControllerSecurityTests {
         req.setReason("Malicious failure trigger");
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> {
-            orderController.failPayment(customerBOrder.getId(), null, req);
+            orderController.failPayment(customerBOrder.getId(), null, null, req);
         });
         assertEquals(403, ex.getStatusCode().value());
 
@@ -119,7 +119,7 @@ class OrderControllerSecurityTests {
     @Test
     void testCustomerCannotExpireOrderWithoutValidInternalToken() {
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> {
-            orderController.expireOrder(customerBOrder.getId(), null);
+            orderController.expireOrder(customerBOrder.getId(), null, null);
         });
         assertEquals(403, ex.getStatusCode().value());
 
@@ -134,7 +134,7 @@ class OrderControllerSecurityTests {
         req.setPaymentId("pay_malicious_123");
 
         ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> {
-            orderController.confirmPayment(customerBOrder.getId(), "wrong_forged_secret", req);
+            orderController.confirmPayment(customerBOrder.getId(), "wrong_forged_secret", null, req);
         });
         assertEquals(403, ex.getStatusCode().value());
         assertTrue(ex.getReason().contains("Invalid internal service credentials"));
@@ -146,7 +146,7 @@ class OrderControllerSecurityTests {
 
     @Test
     void testValidInternalTokenAllowsInternalTransitions() {
-        String validSecret = "craftora_internal_secret_dev";
+        String validSecret = "test-only-internal-secret-not-for-production"; // see src/test/resources/config/application.properties
 
         // 1. Legitimate payment confirmation succeeds
         com.craftora.order.model.PaymentConfirmationRequestDto confirmReq = new com.craftora.order.model.PaymentConfirmationRequestDto();
@@ -154,7 +154,7 @@ class OrderControllerSecurityTests {
         confirmReq.setPaymentOrderId("order_legit_456");
         confirmReq.setAmount(new BigDecimal("1500.00"));
 
-        var response = orderController.confirmPayment(customerBOrder.getId(), validSecret, confirmReq);
+        var response = orderController.confirmPayment(customerBOrder.getId(), validSecret, null, confirmReq);
         assertEquals(200, response.getStatusCode().value());
         assertNotNull(response.getBody());
         assertEquals("PAID", response.getBody().getPaymentStatus());
@@ -165,14 +165,31 @@ class OrderControllerSecurityTests {
         Order anotherOrder = orderRepository.save(new Order("Customer C", "customerC@craftora.com", "Address C", new BigDecimal("800.00")));
         com.craftora.order.model.PaymentFailureRequestDto failReq = new com.craftora.order.model.PaymentFailureRequestDto();
         failReq.setReason("Insufficient funds");
-        var failResp = orderController.failPayment(anotherOrder.getId(), validSecret, failReq);
+        var failResp = orderController.failPayment(anotherOrder.getId(), validSecret, null, failReq);
         assertEquals(200, failResp.getStatusCode().value());
         assertEquals("FAILED", failResp.getBody().getPaymentStatus());
 
         // 3. Create another order to test expireOrder with valid secret
         Order expOrder = orderRepository.save(new Order("Customer D", "customerD@craftora.com", "Address D", new BigDecimal("500.00")));
-        var expResp = orderController.expireOrder(expOrder.getId(), validSecret);
+        var expResp = orderController.expireOrder(expOrder.getId(), validSecret, null);
         assertEquals(200, expResp.getStatusCode().value());
         assertEquals("EXPIRED", expResp.getBody().getOrderStatus());
+    }
+
+    @Test
+    void testValidTokenForwardedOnBehalfOfUserIsRejected() {
+        // A request that reached the service through the gateway carries the internal token AND a
+        // user role. Internal endpoints must refuse it even though the token is valid.
+        com.craftora.order.model.PaymentConfirmationRequestDto req = new com.craftora.order.model.PaymentConfirmationRequestDto();
+        req.setPaymentId("pay_via_gateway");
+        req.setAmount(new BigDecimal("1500.00"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> {
+            orderController.confirmPayment(customerBOrder.getId(), "test-only-internal-secret-not-for-production", "ROLE_CUSTOMER", req);
+        });
+        assertEquals(403, ex.getStatusCode().value());
+
+        Order fresh = orderRepository.findById(customerBOrder.getId()).orElseThrow();
+        assertEquals("PENDING", fresh.getPaymentStatus());
     }
 }

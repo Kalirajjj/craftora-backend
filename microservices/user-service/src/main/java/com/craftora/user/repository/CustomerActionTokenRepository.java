@@ -11,4 +11,5 @@ public interface CustomerActionTokenRepository extends JpaRepository<CustomerAct
     Optional<CustomerActionToken> findByTokenHashAndPurposeAndExpiresAtAfter(String tokenHash, String purpose, LocalDateTime now);
     void deleteByCustomerIdAndPurpose(Long customerId, String purpose);
     void deleteByTokenHash(String tokenHash);
+    void deleteByCustomer_Id(Long customerId);
 }

@@ -22,6 +22,8 @@ public class InventoryService {
     private final InventoryItemRepository inventoryItemRepository;
     private final StockReservationRepository stockReservationRepository;
     private final int reservationExpiryMinutes;
+    /** Starting stock given to a product that has no stock record yet (items are printed to order). */
+    private int defaultStock = 100;
 
     public InventoryService(
             InventoryItemRepository inventoryItemRepository,
@@ -30,6 +32,11 @@ public class InventoryService {
         this.inventoryItemRepository = inventoryItemRepository;
         this.stockReservationRepository = stockReservationRepository;
         this.reservationExpiryMinutes = reservationExpiryMinutes;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setDefaultStock(@Value("${inventory.default-stock:100}") int defaultStock) {
+        this.defaultStock = Math.max(0, defaultStock);
     }
 
     public Optional<InventoryItem> getByProductId(Long productId) {
@@ -73,7 +80,16 @@ public class InventoryService {
 
         // 1. Database-level Pessimistic Row Lock (SELECT ... FOR UPDATE)
         // Must acquire the lock FIRST so concurrent requests for the same order and product are serialized
-        InventoryItem item = inventoryItemRepository.findByProductIdForUpdate(request.getProductId())
+        // A product added in admin has no stock record yet. The order service has already checked the
+        // product exists and is marked "In stock", so create its record with the default stock.
+        Optional<InventoryItem> locked = inventoryItemRepository.findByProductIdForUpdate(request.getProductId());
+        if (locked.isEmpty()) {
+            if (inventoryItemRepository.insertIfMissing(request.getProductId(), defaultStock) > 0) {
+                log.info("Created stock record for productId={} with default stock {}", request.getProductId(), defaultStock);
+            }
+            locked = inventoryItemRepository.findByProductIdForUpdate(request.getProductId());
+        }
+        InventoryItem item = locked
                 .orElseThrow(() -> new IllegalArgumentException("Product not found in inventory: " + request.getProductId()));
 
         // 2. Idempotency Check (under lock): check if order already has an active reservation for this product
@@ -198,6 +214,38 @@ public class InventoryService {
                 released.getId(), released.getOrderId(), released.getProductId(), released.getQuantity(), res.getQuantity());
 
         return Optional.of(released);
+    }
+
+    /**
+     * Returns stock to the shelf for a cancelled order. Committed stock (paid orders) is added back
+     * to available stock and marked RESTOCKED; a still-reserved hold is simply released.
+     * Safe to call repeatedly: already restocked, released or expired reservations are left as they are.
+     */
+    @Transactional
+    public Optional<StockReservation> restockReservation(Long reservationId) {
+        Optional<StockReservation> opt = stockReservationRepository.findById(reservationId);
+        if (opt.isEmpty()) {
+            return Optional.empty();
+        }
+        StockReservation res = opt.get();
+        if (res.getStatus() == ReservationStatus.RESTOCKED
+                || res.getStatus() == ReservationStatus.RELEASED
+                || res.getStatus() == ReservationStatus.EXPIRED) {
+            return Optional.of(res);
+        }
+        if (res.getStatus() == ReservationStatus.RESERVED) {
+            return releaseReservation(reservationId);
+        }
+        // COMMITTED / CONFIRMED: the stock already left "reserved" when it was committed
+        inventoryItemRepository.findByProductIdForUpdate(res.getProductId()).ifPresent(item -> {
+            item.setAvailableStock(item.getAvailableStock() + res.getQuantity());
+            inventoryItemRepository.save(item);
+        });
+        res.setStatus(ReservationStatus.RESTOCKED);
+        StockReservation saved = stockReservationRepository.save(res);
+        log.info("Reservation restocked: reservationId={}, orderId={}, productId={}, quantity={}",
+                saved.getId(), saved.getOrderId(), saved.getProductId(), saved.getQuantity());
+        return Optional.of(saved);
     }
 
     @Transactional

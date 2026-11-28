@@ -22,12 +22,99 @@ import java.util.stream.Collectors;
 @RestController
 public class ProductReviewController {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ProductReviewController.class);
     private final ProductReviewRepository reviewRepository;
     private final ProductImageStorageService imageStorageService;
+    private final org.springframework.web.client.RestClient orderClient;
+    private String cloudinaryCloudName = "";
 
-    public ProductReviewController(ProductReviewRepository reviewRepository, ProductImageStorageService imageStorageService) {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCloudinaryCloudName(
+            @org.springframework.beans.factory.annotation.Value("${cloudinary.cloud-name:}") String cloudName) {
+        this.cloudinaryCloudName = cloudName == null ? "" : cloudName.trim();
+    }
+
+    private static final java.util.regex.Pattern LOCAL_UPLOAD =
+            java.util.regex.Pattern.compile("^/uploads/[0-9a-fA-F-]{36}\\.(jpg|png|webp)$");
+
+    /**
+     * Review photos must be images uploaded through /api/customer/reviews/upload (our own storage),
+     * never arbitrary web addresses. Photos already on the review being edited are kept as they are.
+     */
+    List<String> acceptedReviewImages(List<String> requested, List<String> alreadyOnReview) {
+        if (requested == null) return null;
+        java.util.Set<String> existing = alreadyOnReview == null ? java.util.Set.of() : new java.util.HashSet<>(alreadyOnReview);
+        List<String> accepted = new java.util.ArrayList<>();
+        for (String raw : requested) {
+            if (raw == null || raw.isBlank()) continue;
+            String url = raw.trim();
+            boolean ok = existing.contains(url)
+                    || LOCAL_UPLOAD.matcher(url).matches()
+                    || (!cloudinaryCloudName.isEmpty()
+                        && url.startsWith("https://res.cloudinary.com/" + cloudinaryCloudName + "/image/upload/")
+                        && url.length() <= 500);
+            if (!ok) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "Review photos must be uploaded through Craftora. Please re-attach your photos.");
+            }
+            if (accepted.size() < 5) accepted.add(url);
+        }
+        return accepted;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ProductReviewController(ProductReviewRepository reviewRepository, ProductImageStorageService imageStorageService,
+                                   @org.springframework.beans.factory.annotation.Value("${services.order.url:http://localhost:8084}") String orderServiceUrl) {
         this.reviewRepository = reviewRepository;
         this.imageStorageService = imageStorageService;
+        var factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(java.time.Duration.ofSeconds(3));
+        factory.setReadTimeout(java.time.Duration.ofSeconds(5));
+        this.orderClient = org.springframework.web.client.RestClient.builder()
+                .baseUrl(orderServiceUrl.replaceAll("/$", ""))
+                .requestFactory(factory)
+                .requestInterceptor(com.craftora.product.config.InternalAuthFilter.outgoingInterceptor())
+                .build();
+    }
+
+    public ProductReviewController(ProductReviewRepository reviewRepository, ProductImageStorageService imageStorageService) {
+        this(reviewRepository, imageStorageService, "http://localhost:8084");
+    }
+
+    /** Only customer identities (never admin ids, which live in a different table) can own reviews. */
+    private static Long customerOnly(Long userId, String role) {
+        return "ROLE_CUSTOMER".equals(role) ? userId : null;
+    }
+
+    private static void requireAdmin(String role) {
+        if (!"ROLE_ADMIN".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin access required.");
+        }
+    }
+
+    private static String decodeName(String encoded) {
+        if (encoded == null || encoded.isBlank()) return null;
+        try {
+            return java.net.URLDecoder.decode(encoded, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    /** Asks order-service whether this customer has a paid order containing the product. */
+    private boolean hasPurchased(String email, String productId) {
+        if (email == null || email.isBlank() || productId == null || !productId.matches("\\d+")) return false;
+        try {
+            Map<?, ?> resp = orderClient.get()
+                    .uri(uri -> uri.path("/api/internal/orders/purchased")
+                            .queryParam("email", email).queryParam("productId", productId).build())
+                    .retrieve()
+                    .body(Map.class);
+            return resp != null && Boolean.TRUE.equals(resp.get("purchased"));
+        } catch (Exception ex) {
+            log.warn("Verified-purchase lookup failed for product {}: {}", productId, ex.getMessage());
+            return false;
+        }
     }
 
     public record ReviewResponse(
@@ -106,8 +193,8 @@ public class ProductReviewController {
         List<ProductReview> allApproved = reviewRepository.findByProductIdAndStatus(productId, ReviewStatus.APPROVED);
         long total = allApproved.size();
         double avg = total > 0
-                ? allApproved.stream().mapToInt(ProductReview::getRating).average().orElse(5.0)
-                : 5.0;
+                ? allApproved.stream().mapToInt(ProductReview::getRating).average().orElse(0.0)
+                : 0.0;
         avg = Math.round(avg * 10.0) / 10.0;
 
         Map<Integer, Long> distribution = new HashMap<>();
@@ -157,9 +244,13 @@ public class ProductReviewController {
     public ReviewResponse submitReview(
             @PathVariable String productId,
             @RequestBody CreateReviewRequest request,
-            @RequestHeader(value = "X-Customer-Id", required = false) Long customerId,
-            @RequestHeader(value = "X-Customer-Name", required = false) String customerName
+            @RequestHeader(value = "X-User-Id", required = false) Long userId,
+            @RequestHeader(value = "X-User-Role", required = false) String userRole,
+            @RequestHeader(value = "X-User-Email", required = false) String userEmail,
+            @RequestHeader(value = "X-User-Name", required = false) String encodedName
     ) {
+        Long customerId = customerOnly(userId, userRole);
+        String customerName = decodeName(encodedName);
         if (customerId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please sign in to write a review.");
         }
@@ -182,10 +273,12 @@ public class ProductReviewController {
         review.setCustomerName(customerName != null && !customerName.isBlank() ? customerName.trim() : "Verified Customer");
         review.setRating(request.rating());
         review.setComment(request.comment().trim());
-        review.setVerifiedPurchase(Boolean.TRUE.equals(request.verifiedPurchase()));
+        // Decided by the server from real paid orders, never by what the browser claims
+        review.setVerifiedPurchase(hasPurchased(userEmail, productId));
         review.setStatus(ReviewStatus.APPROVED);
-        if (request.images() != null && !request.images().isEmpty()) {
-            review.setImages(request.images().stream().limit(5).collect(Collectors.toList()));
+        List<String> photos = acceptedReviewImages(request.images(), List.of());
+        if (photos != null && !photos.isEmpty()) {
+            review.setImages(photos);
         }
 
         ProductReview saved = reviewRepository.save(review);
@@ -199,8 +292,10 @@ public class ProductReviewController {
     public ReviewResponse updateReview(
             @PathVariable Long id,
             @RequestBody UpdateReviewRequest request,
-            @RequestHeader(value = "X-Customer-Id", required = false) Long customerId
+            @RequestHeader(value = "X-User-Id", required = false) Long userId,
+            @RequestHeader(value = "X-User-Role", required = false) String userRole
     ) {
+        Long customerId = customerOnly(userId, userRole);
         if (customerId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please sign in.");
         }
@@ -222,7 +317,7 @@ public class ProductReviewController {
         review.setRating(request.rating());
         review.setComment(request.comment().trim());
         if (request.images() != null) {
-            review.setImages(request.images().stream().limit(5).collect(Collectors.toList()));
+            review.setImages(acceptedReviewImages(request.images(), review.getImages()));
         }
 
         ProductReview updated = reviewRepository.save(review);
@@ -236,8 +331,10 @@ public class ProductReviewController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteReview(
             @PathVariable Long id,
-            @RequestHeader(value = "X-Customer-Id", required = false) Long customerId
+            @RequestHeader(value = "X-User-Id", required = false) Long userId,
+            @RequestHeader(value = "X-User-Role", required = false) String userRole
     ) {
+        Long customerId = customerOnly(userId, userRole);
         if (customerId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please sign in.");
         }
@@ -258,8 +355,10 @@ public class ProductReviewController {
     @PostMapping(value = "/api/customer/reviews/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public Map<String, String> uploadReviewImage(
             @RequestParam("file") MultipartFile file,
-            @RequestHeader(value = "X-Customer-Id", required = false) Long customerId
+            @RequestHeader(value = "X-User-Id", required = false) Long userId,
+            @RequestHeader(value = "X-User-Role", required = false) String userRole
     ) throws IOException {
+        Long customerId = customerOnly(userId, userRole);
         if (customerId == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please sign in to upload photos.");
         }
@@ -288,8 +387,10 @@ public class ProductReviewController {
     @GetMapping("/api/customer/products/{productId}/my-review")
     public ReviewResponse getCustomerReviewForProduct(
             @PathVariable String productId,
-            @RequestHeader(value = "X-Customer-Id", required = false) Long customerId
+            @RequestHeader(value = "X-User-Id", required = false) Long userId,
+            @RequestHeader(value = "X-User-Role", required = false) String userRole
     ) {
+        Long customerId = customerOnly(userId, userRole);
         if (customerId == null) {
             return null;
         }
@@ -306,8 +407,10 @@ public class ProductReviewController {
     public Page<ReviewResponse> getAdminReviews(
             @RequestParam(required = false) ReviewStatus status,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int limit
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestHeader(value = "X-User-Role", required = false) String userRole
     ) {
+        requireAdmin(userRole);
         Pageable pageable = PageRequest.of(page, limit);
         Page<ProductReview> reviews = (status != null)
                 ? reviewRepository.findByStatusOrderByCreatedAtDesc(status, pageable)
@@ -322,8 +425,10 @@ public class ProductReviewController {
     @PatchMapping("/api/admin/reviews/{id}/status")
     public ReviewResponse updateReviewStatus(
             @PathVariable Long id,
-            @RequestParam ReviewStatus status
+            @RequestParam ReviewStatus status,
+            @RequestHeader(value = "X-User-Role", required = false) String userRole
     ) {
+        requireAdmin(userRole);
         ProductReview review = reviewRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found."));
 

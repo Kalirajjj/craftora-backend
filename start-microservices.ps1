@@ -20,23 +20,39 @@ $services = @(
 $logDir = if ($env:LOG_DIR) { $env:LOG_DIR } else { Join-Path $PSScriptRoot "logs" }
 if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir | Out-Null }
 
-$runningProcesses = @()
+$envFile = Join-Path $PSScriptRoot "infrastructure\docker\.env"
+$envMap = @{}
+if (Test-Path $envFile) {
+    Get-Content $envFile | Where-Object { $_ -match '^[a-zA-Z_][a-zA-Z0-9_]*=' } | ForEach-Object {
+        $parts = $_ -split '=', 2
+        $key = $parts[0].Trim()
+        $val = $parts[1].Trim()
+        $envMap[$key] = $val
+    }
+}
+
+$jobs = @()
 foreach ($svc in $services) {
     $fullJar = Join-Path $PSScriptRoot $svc.Jar
     if (Test-Path $fullJar) {
-        Write-Host "Starting $($svc.Name) on port $($svc.Port)... (Logs: $logDir\$($svc.Jar.Split('\')[1]).log)" -ForegroundColor Yellow
-        $svcName = $svc.Jar.Split('\')[1]
-        $errLog = Join-Path $logDir "$svcName-err.log"
-        $proc = Start-Process java -ArgumentList "-DLOG_DIR=`"$logDir`" -jar `"$fullJar`"" -WorkingDirectory $PSScriptRoot -RedirectStandardError $errLog -PassThru -NoNewWindow
-        $runningProcesses += $proc
+        Write-Host "Starting $($svc.Name) on port $($svc.Port)..." -ForegroundColor Yellow
+        $job = Start-Job -Name ($svc.Name -replace ' ', '') -ArgumentList $svc.Port, $fullJar, $logDir, $envMap, $PSScriptRoot -ScriptBlock {
+            param($port, $jarPath, $logs, $envs, $workDir)
+            Set-Location $workDir
+            foreach ($k in $envs.Keys) {
+                [System.Environment]::SetEnvironmentVariable($k, $envs[$k], "Process")
+            }
+            & java "-Dserver.port=$port" "-DLOG_DIR=$logs" -jar $jarPath
+        }
+        $jobs += $job
     } else {
         Write-Warning "JAR for $($svc.Name) not found at $($fullJar). Please build it first."
     }
 }
 
 Write-Host "All microservices launched. Gateway entrypoint: http://localhost:8080" -ForegroundColor Green
-if (-not $Detached) {
-    $runningProcesses | Wait-Process
-} else {
-    Write-Host "Microservices running in background with PIDs: $(($runningProcesses.Id) -join ', ')" -ForegroundColor Cyan
+Write-Host "Jobs: $(($jobs.Name) -join ', ')" -ForegroundColor Cyan
+
+while ($true) {
+    Start-Sleep -Seconds 30
 }

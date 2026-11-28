@@ -5,13 +5,20 @@ import com.craftora.product.repository.ProductRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * These tests create the products they need and roll them back afterwards (@Transactional),
+ * so they pass on any database: empty, freshly seeded, or one with real catalogue data.
+ */
 @SpringBootTest
+@Transactional
 class ProductServiceApplicationTests {
 
     @Autowired
@@ -28,27 +35,39 @@ class ProductServiceApplicationTests {
         assertEquals("artisan-3d-dragon-statue", slug);
     }
 
-    @Test
-    void testProductQuerying() {
-        List<Product> products = productRepository.findAll();
-        assertNotNull(products, "Product list should not be null.");
-        assertTrue(products.size() >= 16, "All seeded and existing products should query successfully.");
+    /** Saves a product with a unique name so it never clashes with products already in the database. */
+    private Product saveProduct(String baseName, String category, String price) {
+        Product p = new Product();
+        p.setName(baseName + " " + UUID.randomUUID().toString().substring(0, 8));
+        p.setCategory(category);
+        p.setPrice(new BigDecimal(price));
+        return productRepository.saveAndFlush(p);
     }
 
     @Test
-    void testCuratedProductSlugAndIdConsistency() {
-        var lamp = productRepository.findBySlug("geometric-voronoi-table-lamp");
-        assertTrue(lamp.isPresent(), "Geometric Voronoi Table Lamp must exist in database");
-        assertEquals(17L, lamp.get().getId());
-        assertEquals("Home Décor", lamp.get().getCategory());
-        assertTrue(lamp.get().getPrice().compareTo(BigDecimal.ZERO) > 0);
+    void testProductQuerying() {
+        Product first = saveProduct("Test Planter", "Home Décor", "499");
+        Product second = saveProduct("Test Keychain", "Keychains", "149");
 
-        var astronaut = productRepository.findBySlug("astronaut-desk-sculpture");
-        assertTrue(astronaut.isPresent(), "Astronaut Desk Sculpture must exist in database");
-        assertEquals(15L, astronaut.get().getId());
+        List<Product> products = productRepository.findAll();
+        assertNotNull(products, "Product list should not be null.");
+        assertTrue(products.stream().anyMatch(p -> p.getId().equals(first.getId())), "Saved products should be returned.");
+        assertTrue(products.stream().anyMatch(p -> p.getId().equals(second.getId())), "Saved products should be returned.");
+    }
 
-        var byId = productRepository.findById(17L);
+    @Test
+    void testProductSlugAndIdConsistency() {
+        Product lamp = saveProduct("Geometric Voronoi Table Lamp", "Home Décor", "1850");
+
+        var bySlug = productRepository.findBySlug(lamp.getSlug());
+        assertTrue(bySlug.isPresent(), "A saved product must be found by its slug");
+        assertEquals(lamp.getId(), bySlug.get().getId());
+        assertEquals("Home Décor", bySlug.get().getCategory());
+        assertTrue(bySlug.get().getPrice().compareTo(BigDecimal.ZERO) > 0);
+        assertTrue(lamp.getSlug().startsWith("geometric-voronoi-table-lamp-"), "Slug is generated from the name");
+
+        var byId = productRepository.findById(lamp.getId());
         assertTrue(byId.isPresent());
-        assertEquals("geometric-voronoi-table-lamp", byId.get().getSlug());
+        assertEquals(lamp.getSlug(), byId.get().getSlug());
     }
 }

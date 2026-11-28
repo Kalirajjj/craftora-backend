@@ -5,5 +5,7 @@ public enum ReservationStatus {
     COMMITTED,
     CONFIRMED,
     RELEASED,
-    EXPIRED
+    EXPIRED,
+    /** Stock was committed for a paid order, then returned because the order was cancelled. */
+    RESTOCKED
 }

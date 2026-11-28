@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.server.ResponseStatusException;
 
 import javax.crypto.Mac;
@@ -60,6 +61,7 @@ public class PaymentService {
         return RestClient.builder()
                 .baseUrl(orderServiceUrl.replaceAll("/$", ""))
                 .requestFactory(createClientHttpRequestFactory())
+                .requestInterceptor(com.craftora.payment.config.InternalAuthFilter.outgoingInterceptor())
                 .build();
     }
 
@@ -80,10 +82,10 @@ public class PaymentService {
             PaymentTransactionRepository paymentTransactionRepository,
             PaymentEventRepository paymentEventRepository,
             com.craftora.payment.repository.PaymentOutboxRepository paymentOutboxRepository,
-            @Value("${payment.webhook.secret:craftora_webhook_secret_dev}") String webhookSecret,
+            @Value("${payment.webhook.secret}") String webhookSecret,
             @Value("${payment.provider:RAZORPAY}") String provider,
             @Value("${services.order.url:http://localhost:8084}") String orderServiceUrl,
-            @Value("${internal.service.secret:craftora_internal_secret_dev}") String internalSecret,
+            @Value("${internal.service.secret}") String internalSecret,
             @Value("${razorpay.key.id:}") String razorpayKeyId,
             @Value("${razorpay.key.secret:}") String razorpayKeySecret,
             @Value("${razorpay.api.url:https://api.razorpay.com/v1}") String razorpayApiUrl,
@@ -458,6 +460,12 @@ public class PaymentService {
         );
     }
 
+    private static String textOrNull(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) return null;
+        String v = node.asText(null);
+        return v == null || v.isBlank() ? null : v;
+    }
+
     public boolean verifyWebhookSignature(byte[] payload, String signature) {
         if (signature == null || signature.isBlank() || payload == null) {
             return false;
@@ -483,8 +491,19 @@ public class PaymentService {
         }
     }
 
-    @Transactional
+    @Transactional // also needed here: the call below is inside this class, so it bypasses Spring's proxy
     public Map<String, Object> processWebhook(byte[] rawPayload, String signatureHeader) {
+        return processWebhook(rawPayload, signatureHeader, null);
+    }
+
+    /**
+     * Handles Razorpay webhooks (https://razorpay.com/docs/webhooks/payloads/payments/).
+     * Payment details live under payload.payment.entity, amounts are in paise, and the Razorpay
+     * order id (order_xxx) is how we find our own transaction. Only events that match a transaction
+     * we created are acted on.
+     */
+    @Transactional
+    public Map<String, Object> processWebhook(byte[] rawPayload, String signatureHeader, String eventIdHeader) {
         // 1. Signature Verification
         if (!verifyWebhookSignature(rawPayload, signatureHeader)) {
             log.warn("Webhook rejected: Invalid signature header");
@@ -500,39 +519,51 @@ public class PaymentService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Malformed webhook JSON payload");
         }
 
-        String eventId = root.path("event_id").asText(null);
-        String eventType = root.path("event").asText(null);
-        String paymentId = root.path("payment_id").asText(null);
-        String paymentOrderId = root.path("payment_order_id").asText(null);
-        Long orderId = root.has("order_id") && !root.path("order_id").isNull() ? root.path("order_id").asLong() : null;
-        BigDecimal amount = root.has("amount") && !root.path("amount").isNull() ? new BigDecimal(root.path("amount").asText()) : null;
+        String eventType = textOrNull(root.path("event"));
+        if (eventType == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Webhook event type missing");
+        }
+        JsonNode paymentEntity = root.path("payload").path("payment").path("entity");
+        JsonNode orderEntity = root.path("payload").path("order").path("entity");
 
-        if (eventId == null || eventId.isBlank()) {
-            eventId = "evt_" + (paymentId != null ? paymentId : UUID.randomUUID().toString());
+        String paymentId = textOrNull(paymentEntity.path("id"));
+        String paymentOrderId = textOrNull(paymentEntity.path("order_id"));
+        if (paymentOrderId == null) {
+            paymentOrderId = textOrNull(orderEntity.path("id"));
         }
-        if (eventType == null || eventType.isBlank()) {
-            eventType = "payment.success";
+        BigDecimal amount = null;
+        if (paymentEntity.path("amount").isNumber()) {
+            amount = new BigDecimal(paymentEntity.path("amount").asText()).movePointLeft(2);
         }
+
+        String eventId = eventIdHeader != null && !eventIdHeader.isBlank()
+                ? eventIdHeader.trim()
+                : eventType + ":" + (paymentId != null ? paymentId : String.valueOf(paymentOrderId));
+        if ("order.paid".equalsIgnoreCase(eventType)) {
+            eventType = "payment.captured"; // order.paid also means the money was captured
+        }
+        if (!"payment.captured".equalsIgnoreCase(eventType) && !"payment.failed".equalsIgnoreCase(eventType)) {
+            log.info("Ignoring Razorpay webhook event type={}", eventType);
+            return Map.of("status", "IGNORED", "eventType", eventType);
+        }
+        if (paymentOrderId == null) {
+            log.warn("Webhook {} has no Razorpay order id; ignoring", eventId);
+            return Map.of("status", "IGNORED", "reason", "no order id");
+        }
+        Long orderId = null;
 
         // 3. Locate & Lock PaymentTransaction to serialize concurrent webhooks for the same order
-        PaymentTransaction tx = null;
-        if (paymentOrderId != null && !paymentOrderId.isBlank()) {
-            tx = paymentTransactionRepository.findByPaymentOrderIdForUpdate(paymentOrderId).orElse(null);
+        PaymentTransaction tx = paymentTransactionRepository.findByPaymentOrderIdForUpdate(paymentOrderId).orElse(null);
+        if (tx == null) {
+            log.warn("Webhook {} refers to unknown Razorpay order {}; ignoring", eventId, paymentOrderId);
+            return Map.of("status", "IGNORED", "reason", "unknown order");
         }
-        if (tx == null && orderId != null) {
-            List<PaymentTransaction> txList = paymentTransactionRepository.findByOrderIdForUpdate(orderId);
-            if (!txList.isEmpty()) {
-                tx = txList.get(0);
-            }
-        }
-
-        if (tx != null) {
-            if (orderId == null) {
-                orderId = tx.getOrderId();
-            }
-            if (amount == null) {
-                amount = tx.getAmount();
-            }
+        orderId = tx.getOrderId();
+        if (amount == null) {
+            amount = tx.getAmount();
+        } else if ("payment.captured".equalsIgnoreCase(eventType) && amount.compareTo(tx.getAmount()) != 0) {
+            log.error("Webhook amount mismatch for orderId={}: expected={}, got={}", orderId, tx.getAmount(), amount);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Payment amount mismatch");
         }
 
         // 4. Database-level Idempotency: Check if this eventId was already processed
@@ -581,7 +612,7 @@ public class PaymentService {
         }
 
         // 6. Handle Event Type
-        if ("payment.success".equalsIgnoreCase(eventType) || "payment.captured".equalsIgnoreCase(eventType)) {
+        if ("payment.captured".equalsIgnoreCase(eventType)) {
             if (tx != null) {
                 if (tx.getStatus() == PaymentStatus.COMPLETED) {
                     log.info("Payment transaction already marked COMPLETED: txId={}, orderId={}", tx.getId(), tx.getOrderId());
@@ -827,26 +858,6 @@ public class PaymentService {
         return null;
     }
 
-    @Transactional
-    public PaymentTransaction processPayment(PaymentRequestDto request) {
-        PaymentTransaction tx = new PaymentTransaction(
-                request.getOrderId(),
-                request.getCustomerAccountId(),
-                request.getAmount(),
-                request.getPaymentMethod()
-        );
-        if (request.getCurrency() != null && !request.getCurrency().isBlank()) {
-            tx.setCurrency(request.getCurrency());
-        }
-
-        String txRef = "PAY-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase();
-        tx.setTransactionReference(txRef);
-        tx.setStatus(PaymentStatus.COMPLETED);
-        tx.setGatewayResponse("{\"status\":\"SUCCESS\",\"code\":\"200\",\"auth_id\":\"" + txRef + "\"}");
-
-        return paymentTransactionRepository.save(tx);
-    }
-
     public Optional<PaymentTransaction> getById(Long id) {
         return paymentTransactionRepository.findById(id);
     }
@@ -859,18 +870,85 @@ public class PaymentService {
         return paymentTransactionRepository.findByCustomerAccountId(customerAccountId);
     }
 
+    /**
+     * Issues a real refund through Razorpay for a completed payment, then records it.
+     * Returns the Razorpay refund id. Safe to call twice: an already-refunded payment is returned as-is.
+     */
     @Transactional
-    public Optional<PaymentTransaction> refundPayment(Long id) {
-        Optional<PaymentTransaction> opt = paymentTransactionRepository.findById(id);
-        if (opt.isPresent()) {
-            PaymentTransaction tx = opt.get();
-            if (tx.getStatus() == PaymentStatus.COMPLETED) {
-                tx.setStatus(PaymentStatus.REFUNDED);
-                tx.setGatewayResponse("{\"status\":\"REFUNDED\",\"original_ref\":\"" + tx.getTransactionReference() + "\"}");
-                tx.setUpdatedAt(LocalDateTime.now());
-                return Optional.of(paymentTransactionRepository.save(tx));
+    public PaymentTransaction refundPayment(Long id) {
+        PaymentTransaction tx = paymentTransactionRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payment not found"));
+        return refund(tx, tx.getAmount());
+    }
+
+    @Transactional
+    public PaymentTransaction refundByOrderId(Long orderId, BigDecimal expectedAmount) {
+        PaymentTransaction tx = paymentTransactionRepository.findByOrderId(orderId).stream()
+                .filter(t -> t.getStatus() == PaymentStatus.COMPLETED || t.getStatus() == PaymentStatus.REFUNDED)
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No completed payment found for this order"));
+        if (expectedAmount != null && tx.getAmount().compareTo(expectedAmount) != 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Refund amount does not match the captured payment");
+        }
+        return refund(tx, tx.getAmount());
+    }
+
+    private PaymentTransaction refund(PaymentTransaction tx, BigDecimal amount) {
+        if (tx.getStatus() == PaymentStatus.REFUNDED) {
+            return tx;
+        }
+        if (tx.getStatus() != PaymentStatus.COMPLETED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only completed payments can be refunded");
+        }
+        String razorpayPaymentId = tx.getTransactionReference();
+        if (razorpayPaymentId == null || !razorpayPaymentId.startsWith("pay_")) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This payment has no Razorpay payment id, so it cannot be refunded automatically. Refund it from the Razorpay dashboard.");
+        }
+        String refundId;
+        if (mockEnabled) {
+            refundId = "rfnd_mock_" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+        } else {
+            if (razorpayKeyId == null || razorpayKeyId.isBlank() || razorpayKeySecret == null || razorpayKeySecret.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Razorpay credentials are not configured");
+            }
+            long paise = amount.multiply(new BigDecimal(100)).setScale(0, java.math.RoundingMode.HALF_UP).longValue();
+            try {
+                String body = razorpayRestClient.post()
+                        .uri("/payments/{id}/refund", razorpayPaymentId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(Map.of("amount", paise, "notes", Map.of("orderId", String.valueOf(tx.getOrderId()))))
+                        .retrieve()
+                        .body(String.class);
+                JsonNode node = objectMapper.readTree(body == null ? "{}" : body);
+                refundId = textOrNull(node.path("id"));
+                if (refundId == null) {
+                    throw new IllegalStateException("Razorpay did not return a refund id");
+                }
+            } catch (RestClientResponseException ex) {
+                log.error("Razorpay refund failed for payment {}: {}", razorpayPaymentId, ex.getResponseBodyAsString());
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Razorpay rejected the refund: " + ex.getResponseBodyAsString());
+            } catch (ResponseStatusException ex) {
+                throw ex;
+            } catch (Exception ex) {
+                log.error("Razorpay refund error for payment {}: {}", razorpayPaymentId, ex.getMessage());
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Razorpay refund could not be confirmed. Check the Razorpay dashboard before retrying.");
             }
         }
-        return Optional.empty();
+        tx.setStatus(PaymentStatus.REFUNDED);
+        tx.setGatewayResponse("{\"status\":\"REFUNDED\",\"refund_id\":\"" + refundId + "\",\"payment_id\":\"" + razorpayPaymentId + "\"}");
+        tx.setUpdatedAt(LocalDateTime.now());
+        log.info("Refunded orderId={} payment={} refund={}", tx.getOrderId(), razorpayPaymentId, refundId);
+        return paymentTransactionRepository.save(tx);
+    }
+
+    public static String refundIdOf(PaymentTransaction tx) {
+        String resp = tx.getGatewayResponse();
+        if (resp == null) return null;
+        int i = resp.indexOf("\"refund_id\":\"");
+        if (i < 0) return null;
+        int start = i + "\"refund_id\":\"".length();
+        int end = resp.indexOf('"', start);
+        return end > start ? resp.substring(start, end) : null;
     }
 }

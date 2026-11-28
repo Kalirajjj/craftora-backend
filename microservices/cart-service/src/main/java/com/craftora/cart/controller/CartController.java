@@ -1,6 +1,8 @@
 package com.craftora.cart.controller;
 
+import com.craftora.cart.model.CartCustomizationValue;
 import com.craftora.cart.model.CustomerCartItem;
+import java.util.ArrayList;
 import com.craftora.cart.repository.CustomerCartItemRepository;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -42,6 +44,7 @@ public class CartController {
         return RestClient.builder()
                 .baseUrl(productServiceUrl.replaceAll("/$", ""))
                 .requestFactory(createClientHttpRequestFactory())
+                .requestInterceptor(com.craftora.cart.config.InternalAuthFilter.outgoingInterceptor())
                 .build();
     }
 
@@ -69,7 +72,7 @@ public class CartController {
 
         List<CustomerCartItem> items = cartRepository.findAllByCustomerId(customerId);
         return items.stream()
-                .map(item -> new CartLineResponse(fetchProduct(item.getProductId()), item.getQuantity(), item.getSelectedColor()))
+                .map(item -> new CartLineResponse(fetchProduct(item.getProductId()), item.getQuantity(), item.getSelectedColor(), toEntries(item.getCustomization())))
                 .toList();
     }
 
@@ -100,22 +103,24 @@ public class CartController {
             if (color.length() > 80) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selected color is too long.");
             }
-            String key = line.productId() + "::" + color.toLowerCase();
+            List<CustomizationEntry> customization = cleanCustomization(line.customization());
+            String key = line.productId() + "::" + color.toLowerCase() + "::" + CustomerCartItem.keyFor(toValues(customization));
             if (uniqueLines.containsKey(key)) {
                 CartLineRequest existing = uniqueLines.get(key);
-                uniqueLines.put(key, new CartLineRequest(line.productId(), Math.min(99, existing.quantity() + line.quantity()), color));
+                uniqueLines.put(key, new CartLineRequest(line.productId(), Math.min(99, existing.quantity() + line.quantity()), color, customization));
             } else {
-                uniqueLines.put(key, new CartLineRequest(line.productId(), line.quantity(), color));
+                uniqueLines.put(key, new CartLineRequest(line.productId(), line.quantity(), color, customization));
             }
         }
 
         for (CartLineRequest line : uniqueLines.values()) {
-            cartRepository.save(new CustomerCartItem(customerId, line.productId(), line.quantity(), line.selectedColor()));
+            cartRepository.save(new CustomerCartItem(customerId, line.productId(), line.quantity(), line.selectedColor(),
+                    toValues(line.customization())));
         }
         cartRepository.flush();
 
         return cartRepository.findAllByCustomerId(customerId).stream()
-                .map(item -> new CartLineResponse(fetchProduct(item.getProductId()), item.getQuantity(), item.getSelectedColor()))
+                .map(item -> new CartLineResponse(fetchProduct(item.getProductId()), item.getQuantity(), item.getSelectedColor(), toEntries(item.getCustomization())))
                 .toList();
     }
 
@@ -143,8 +148,49 @@ public class CartController {
         }
     }
 
-    public record CartLineRequest(Long productId, int quantity, String selectedColor) {}
-    public record CartLineResponse(CartProductResponse product, int quantity, String selectedColor) {}
+    /** Checks the personalisation sent with a cart line: at most 10 entries, sensible lengths. */
+    private static List<CustomizationEntry> cleanCustomization(List<CustomizationEntry> raw) {
+        List<CustomizationEntry> cleaned = new ArrayList<>();
+        if (raw == null) return cleaned;
+        if (raw.size() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Too many customization details on one cart item.");
+        }
+        for (CustomizationEntry entry : raw) {
+            if (entry == null || entry.label() == null || entry.label().isBlank()) continue;
+            String label = entry.label().trim();
+            String value = entry.value() == null ? "" : entry.value().trim();
+            if (value.isEmpty()) continue;
+            if (label.length() > 60 || value.length() > 500) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Customization details are too long.");
+            }
+            Integer unit = entry.unit() != null && entry.unit() >= 1 && entry.unit() <= 99 ? entry.unit() : null;
+            cleaned.add(new CustomizationEntry(label, value, unit));
+        }
+        return cleaned;
+    }
+
+    private static List<CartCustomizationValue> toValues(List<CustomizationEntry> entries) {
+        if (entries == null) return List.of();
+        return entries.stream().map(e -> new CartCustomizationValue(e.label(), e.value(), e.unit())).toList();
+    }
+
+    private static List<CustomizationEntry> toEntries(List<CartCustomizationValue> values) {
+        if (values == null) return List.of();
+        return values.stream().map(v -> new CustomizationEntry(v.getLabel(), v.getValue(), v.getUnit())).toList();
+    }
+
+    /** unit = which item of the line (1-based), or null when the value applies to every item. */
+    public record CustomizationEntry(String label, String value, Integer unit) {}
+    public record CartLineRequest(Long productId, int quantity, String selectedColor, List<CustomizationEntry> customization) {
+        public CartLineRequest(Long productId, int quantity, String selectedColor) {
+            this(productId, quantity, selectedColor, List.of());
+        }
+    }
+    public record CartLineResponse(CartProductResponse product, int quantity, String selectedColor, List<CustomizationEntry> customization) {
+        public CartLineResponse(CartProductResponse product, int quantity, String selectedColor) {
+            this(product, quantity, selectedColor, List.of());
+        }
+    }
     public record CartProductImage(Long id, String url, int displayOrder) {}
     public record CartProductResponse(Long id, String name, String category, BigDecimal price, String description,
             String image, String imageUrl, List<CartProductImage> images, List<String> availableColors, BigDecimal rating,

@@ -123,7 +123,7 @@ class OrderInternalEndpointSecurityTests {
         String payload = "{\"paymentId\":\"pay_legit_001\",\"paymentOrderId\":\"order_legit_001\",\"amount\":2500.00}";
 
         mockMvc.perform(post("/api/orders/" + targetOrder.getId() + "/confirm-payment")
-                        .header("X-Internal-Token", "craftora_internal_secret_dev")
+                        .header("X-Internal-Token", "test-only-internal-secret-not-for-production")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload))
                 .andExpect(status().isOk())

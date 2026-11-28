@@ -99,6 +99,16 @@ public class InventoryController {
         }
     }
 
+    /** Called by order-service when a paid order is cancelled before it ships. */
+    @PostMapping("/reservations/{id}/restock")
+    public ResponseEntity<?> restockReservation(@PathVariable Long id) {
+        var restocked = inventoryService.restockReservation(id);
+        if (restocked.isPresent()) {
+            return ResponseEntity.ok(restocked.get());
+        }
+        return ResponseEntity.notFound().build();
+    }
+
     @PostMapping("/confirm-reservation/{orderId}")
     public ResponseEntity<?> confirmReservation(@PathVariable Long orderId) {
         boolean confirmed = inventoryService.confirmReservationsForOrder(orderId);

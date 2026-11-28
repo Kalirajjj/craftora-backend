@@ -123,9 +123,11 @@ class PaymentTimeoutHardeningTests {
                 new CreatePaymentOrderDto(orderId, 10L, new BigDecimal("1299.00"), "INR", "RAZORPAY"));
 
         String eventId = "evt_timeout_" + UUID.randomUUID().toString().substring(0, 8);
+        // Razorpay's real webhook format: details under payload.payment.entity, amount in paise.
+        // The event id arrives in the X-Razorpay-Event-Id header.
         String payload = String.format(
-                "{\"event_id\":\"%s\",\"event\":\"payment.success\",\"payment_id\":\"pay_timeout_1\",\"order_id\":%d,\"payment_order_id\":\"%s\",\"amount\":1299.00}",
-                eventId, orderId, orderResp.getPaymentOrderId());
+                "{\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_timeout_1\",\"order_id\":\"%s\",\"amount\":129900,\"status\":\"captured\"}}}}",
+                orderResp.getPaymentOrderId());
         byte[] rawBytes = payload.getBytes(StandardCharsets.UTF_8);
         String validSig = calculateSignature(rawBytes);
 
@@ -137,7 +139,7 @@ class PaymentTimeoutHardeningTests {
                 });
 
         Map<String, Object> result = new org.springframework.transaction.support.TransactionTemplate(transactionManager)
-                .execute(status -> paymentServiceWithMockOrderClient.processWebhook(rawBytes, validSig));
+                .execute(status -> paymentServiceWithMockOrderClient.processWebhook(rawBytes, validSig, eventId));
         assertEquals("SUCCESS", result.get("status"));
 
         // CRITICAL: Payment transaction MUST remain COMPLETED! Do not mark failed solely because downstream response timed out.
@@ -157,8 +159,8 @@ class PaymentTimeoutHardeningTests {
 
         String eventId = "evt_retry_" + UUID.randomUUID().toString().substring(0, 8);
         String payload = String.format(
-                "{\"event_id\":\"%s\",\"event\":\"payment.success\",\"payment_id\":\"pay_retry_1\",\"order_id\":%d,\"payment_order_id\":\"%s\",\"amount\":750.00}",
-                eventId, orderId, orderResp.getPaymentOrderId());
+                "{\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_retry_1\",\"order_id\":\"%s\",\"amount\":75000,\"status\":\"captured\"}}}}",
+                orderResp.getPaymentOrderId());
         byte[] rawBytes = payload.getBytes(StandardCharsets.UTF_8);
         String validSig = calculateSignature(rawBytes);
 
@@ -170,7 +172,7 @@ class PaymentTimeoutHardeningTests {
                 });
 
         new org.springframework.transaction.support.TransactionTemplate(transactionManager)
-                .execute(status -> paymentServiceWithMockOrderClient.processWebhook(rawBytes, validSig));
+                .execute(status -> paymentServiceWithMockOrderClient.processWebhook(rawBytes, validSig, eventId));
         orderMockServer.verify();
 
         // 2. Duplicate retry webhook delivery arrives with same eventId; downstream responds 200 OK
@@ -180,7 +182,7 @@ class PaymentTimeoutHardeningTests {
                 .andRespond(withSuccess());
 
         Map<String, Object> retryResult = new org.springframework.transaction.support.TransactionTemplate(transactionManager)
-                .execute(status -> paymentServiceWithMockOrderClient.processWebhook(rawBytes, validSig));
+                .execute(status -> paymentServiceWithMockOrderClient.processWebhook(rawBytes, validSig, eventId));
         assertEquals("SUCCESS", retryResult.get("status"));
         assertTrue(retryResult.get("message").toString().contains("already processed"));
 

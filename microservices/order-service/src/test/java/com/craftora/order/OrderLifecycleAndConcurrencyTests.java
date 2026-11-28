@@ -36,6 +36,9 @@ class OrderLifecycleAndConcurrencyTests {
     private CheckoutIdempotencyRepository checkoutIdempotencyRepository;
 
     private OrderService orderService;
+    @Autowired
+    private com.craftora.order.service.OfferService offerService;
+
     private MockRestServiceServer inventoryMockServer;
     private MockRestServiceServer paymentMockServer;
 
@@ -56,6 +59,8 @@ class OrderLifecycleAndConcurrencyTests {
                 invBuilder.build(),
                 payBuilder.build()
         );
+        // Checkout prices come from product-service; use a test catalogue
+        orderService.setPricingDependencies(TestProductCatalog.client(), offerService);
     }
 
     @Test
@@ -191,6 +196,8 @@ class OrderLifecycleAndConcurrencyTests {
                 .andRespond(withSuccess("{\"paymentOrderId\":\"order_rzp_mock1\",\"amount\":450.00,\"currency\":\"INR\",\"provider\":\"RAZORPAY\"}", MediaType.APPLICATION_JSON));
 
         CheckoutRequestDto req = new CheckoutRequestDto();
+
+        req.setCustomerPhone("9876543210");
         req.setCustomerName("David");
         req.setCustomerEmail("david@example.com");
         req.setShippingAddress("789 Craft St");
@@ -224,6 +231,8 @@ class OrderLifecycleAndConcurrencyTests {
                 .andRespond(withSuccess("{\"paymentOrderId\":\"order_rzp_conc1\",\"amount\":600.00,\"currency\":\"INR\",\"provider\":\"RAZORPAY\"}", MediaType.APPLICATION_JSON));
 
         CheckoutRequestDto req = new CheckoutRequestDto();
+
+        req.setCustomerPhone("9876543210");
         req.setCustomerName("Eve");
         req.setCustomerEmail("eve@example.com");
         req.setShippingAddress("999 Willow Rd");
@@ -269,6 +278,8 @@ class OrderLifecycleAndConcurrencyTests {
                 .andRespond(withStatus(HttpStatus.CONFLICT).body("{\"error\":\"Insufficient available stock\"}"));
 
         CheckoutRequestDto req = new CheckoutRequestDto();
+
+        req.setCustomerPhone("9876543210");
         req.setCustomerName("Failure Tester A");
         req.setCustomerEmail("failA@example.com");
         req.setShippingAddress("123 Error Lane");
@@ -308,6 +319,8 @@ class OrderLifecycleAndConcurrencyTests {
                 .andRespond(withSuccess());
 
         CheckoutRequestDto req = new CheckoutRequestDto();
+
+        req.setCustomerPhone("9876543210");
         req.setCustomerName("Failure Tester B");
         req.setCustomerEmail("failB@example.com");
         req.setShippingAddress("456 Rollback Rd");
@@ -390,24 +403,29 @@ class OrderLifecycleAndConcurrencyTests {
                 "Customer Valid", "test@example.com", "Address 1", new BigDecimal("100.00"),
                 List.of(new CheckoutRequestDto.CheckoutItemDto(null, 1, new BigDecimal("100.00")))
         );
+        reqNullId.setCustomerPhone("9876543210");
         ResponseStatusException exNull = assertThrows(ResponseStatusException.class, () ->
-                orderService.checkout(reqNullId, UUID.randomUUID().toString(), null, null));
+                orderService.checkout(reqNullId, UUID.randomUUID().toString(), "test@example.com", 1L));
         assertEquals(HttpStatus.BAD_REQUEST, exNull.getStatusCode());
 
         CheckoutRequestDto reqZeroId = new CheckoutRequestDto(
                 "Customer Valid", "test@example.com", "Address 1", new BigDecimal("100.00"),
                 List.of(new CheckoutRequestDto.CheckoutItemDto(0L, 1, new BigDecimal("100.00")))
         );
+
+        reqZeroId.setCustomerPhone("9876543210");
         ResponseStatusException exZero = assertThrows(ResponseStatusException.class, () ->
-                orderService.checkout(reqZeroId, UUID.randomUUID().toString(), null, null));
+                orderService.checkout(reqZeroId, UUID.randomUUID().toString(), "test@example.com", 1L));
         assertEquals(HttpStatus.BAD_REQUEST, exZero.getStatusCode());
 
         CheckoutRequestDto reqNegId = new CheckoutRequestDto(
                 "Customer Valid", "test@example.com", "Address 1", new BigDecimal("100.00"),
                 List.of(new CheckoutRequestDto.CheckoutItemDto(-10L, 1, new BigDecimal("100.00")))
         );
+
+        reqNegId.setCustomerPhone("9876543210");
         ResponseStatusException exNeg = assertThrows(ResponseStatusException.class, () ->
-                orderService.checkout(reqNegId, UUID.randomUUID().toString(), null, null));
+                orderService.checkout(reqNegId, UUID.randomUUID().toString(), "test@example.com", 1L));
         assertEquals(HttpStatus.BAD_REQUEST, exNeg.getStatusCode());
     }
 }

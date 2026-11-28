@@ -28,14 +28,22 @@ public class ProductImage {
     @JsonProperty("url")
     private String imageUrl;
 
+    @Column(name = "public_id")
+    private String publicId;
+
     @Column(name = "display_order", nullable = false)
     private int displayOrder;
 
     public ProductImage() {}
 
     public ProductImage(Product product, String imageUrl, int displayOrder) {
+        this(product, imageUrl, null, displayOrder);
+    }
+
+    public ProductImage(Product product, String imageUrl, String publicId, int displayOrder) {
         this.product = product;
         this.imageUrl = imageUrl;
+        this.publicId = publicId;
         this.displayOrder = displayOrder;
     }
 
@@ -45,6 +53,8 @@ public class ProductImage {
     public void setProduct(Product product) { this.product = product; }
     public String getImageUrl() { return imageUrl; }
     public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
+    public String getPublicId() { return publicId; }
+    public void setPublicId(String publicId) { this.publicId = publicId; }
     public int getDisplayOrder() { return displayOrder; }
     public void setDisplayOrder(int displayOrder) { this.displayOrder = displayOrder; }
 }

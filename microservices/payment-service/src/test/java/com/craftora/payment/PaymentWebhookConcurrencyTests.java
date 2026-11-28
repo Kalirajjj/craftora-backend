@@ -81,12 +81,12 @@ class PaymentWebhookConcurrencyTests {
 
         String eventId = "evt_test_" + UUID.randomUUID().toString().substring(0, 8);
         String payload = String.format(
-                "{\"event_id\":\"%s\",\"event\":\"payment.success\",\"payment_id\":\"pay_test_1\",\"order_id\":%d,\"payment_order_id\":\"%s\",\"amount\":1499.00}",
+                "{\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_test_1\",\"order_id\":\"%3$s\",\"amount\":149900}}}}",
                 eventId, orderId, orderResp.getPaymentOrderId());
         byte[] rawBytes = payload.getBytes(StandardCharsets.UTF_8);
         String validSig = calculateSignature(rawBytes);
 
-        var result = paymentService.processWebhook(rawBytes, validSig);
+        var result = paymentService.processWebhook(rawBytes, validSig, eventId);
         assertEquals("SUCCESS", result.get("status"));
 
         assertTrue(paymentEventRepository.findByEventId(eventId).isPresent());
@@ -102,17 +102,17 @@ class PaymentWebhookConcurrencyTests {
 
         String eventId = "evt_dup_" + UUID.randomUUID().toString().substring(0, 8);
         String payload = String.format(
-                "{\"event_id\":\"%s\",\"event\":\"payment.success\",\"payment_id\":\"pay_dup_1\",\"order_id\":%d,\"payment_order_id\":\"%s\",\"amount\":999.00}",
+                "{\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_dup_1\",\"order_id\":\"%3$s\",\"amount\":99900}}}}",
                 eventId, orderId, orderResp.getPaymentOrderId());
         byte[] rawBytes = payload.getBytes(StandardCharsets.UTF_8);
         String validSig = calculateSignature(rawBytes);
 
         // First delivery
-        var res1 = paymentService.processWebhook(rawBytes, validSig);
+        var res1 = paymentService.processWebhook(rawBytes, validSig, eventId);
         assertEquals("SUCCESS", res1.get("status"));
 
         // Duplicate delivery
-        var res2 = paymentService.processWebhook(rawBytes, validSig);
+        var res2 = paymentService.processWebhook(rawBytes, validSig, eventId);
         assertEquals("SUCCESS", res2.get("status"));
         assertTrue(res2.get("message").toString().contains("already processed"));
 
@@ -128,7 +128,7 @@ class PaymentWebhookConcurrencyTests {
 
         String eventId = "evt_conc_" + UUID.randomUUID().toString().substring(0, 8);
         String payload = String.format(
-                "{\"event_id\":\"%s\",\"event\":\"payment.success\",\"payment_id\":\"pay_conc_1\",\"order_id\":%d,\"payment_order_id\":\"%s\",\"amount\":2500.00}",
+                "{\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_conc_1\",\"order_id\":\"%3$s\",\"amount\":250000}}}}",
                 eventId, orderId, orderResp.getPaymentOrderId());
         byte[] rawBytes = payload.getBytes(StandardCharsets.UTF_8);
         String validSig = calculateSignature(rawBytes);
@@ -146,7 +146,7 @@ class PaymentWebhookConcurrencyTests {
                 readyLatch.countDown();
                 try {
                     startLatch.await();
-                    paymentService.processWebhook(rawBytes, validSig);
+                    paymentService.processWebhook(rawBytes, validSig, eventId);
                     successCount.incrementAndGet();
                 } catch (Exception e) {
                     failureCount.incrementAndGet();
@@ -179,12 +179,12 @@ class PaymentWebhookConcurrencyTests {
 
         String eventId = "evt_fail_" + UUID.randomUUID().toString().substring(0, 8);
         String payload = String.format(
-                "{\"event_id\":\"%s\",\"event\":\"payment.failed\",\"payment_id\":\"pay_fail_1\",\"order_id\":%d,\"payment_order_id\":\"%s\",\"amount\":800.00}",
+                "{\"event\":\"payment.failed\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_fail_1\",\"order_id\":\"%3$s\",\"amount\":80000}}}}",
                 eventId, orderId, orderResp.getPaymentOrderId());
         byte[] rawBytes = payload.getBytes(StandardCharsets.UTF_8);
         String validSig = calculateSignature(rawBytes);
 
-        paymentService.processWebhook(rawBytes, validSig);
+        paymentService.processWebhook(rawBytes, validSig, eventId);
 
         PaymentTransaction tx = paymentTransactionRepository.findByPaymentOrderId(orderResp.getPaymentOrderId()).orElseThrow();
         assertEquals(PaymentStatus.FAILED, tx.getStatus());
@@ -199,10 +199,10 @@ class PaymentWebhookConcurrencyTests {
         // 1. Success event
         String successEventId = "evt_succ_" + UUID.randomUUID().toString().substring(0, 8);
         String successPayload = String.format(
-                "{\"event_id\":\"%s\",\"event\":\"payment.success\",\"payment_id\":\"pay_ok_1\",\"order_id\":%d,\"payment_order_id\":\"%s\",\"amount\":1200.00}",
+                "{\"event\":\"payment.captured\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_ok_1\",\"order_id\":\"%3$s\",\"amount\":120000}}}}",
                 successEventId, orderId, orderResp.getPaymentOrderId());
         byte[] successBytes = successPayload.getBytes(StandardCharsets.UTF_8);
-        paymentService.processWebhook(successBytes, calculateSignature(successBytes));
+        paymentService.processWebhook(successBytes, calculateSignature(successBytes), successEventId);
 
         PaymentTransaction txAfterSuccess = paymentTransactionRepository.findByPaymentOrderId(orderResp.getPaymentOrderId()).orElseThrow();
         assertEquals(PaymentStatus.COMPLETED, txAfterSuccess.getStatus());
@@ -210,10 +210,10 @@ class PaymentWebhookConcurrencyTests {
         // 2. Late failure event arriving afterwards
         String failEventId = "evt_late_fail_" + UUID.randomUUID().toString().substring(0, 8);
         String failPayload = String.format(
-                "{\"event_id\":\"%s\",\"event\":\"payment.failed\",\"payment_id\":\"pay_ok_1\",\"order_id\":%d,\"payment_order_id\":\"%s\",\"amount\":1200.00}",
+                "{\"event\":\"payment.failed\",\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_ok_1\",\"order_id\":\"%3$s\",\"amount\":120000}}}}",
                 failEventId, orderId, orderResp.getPaymentOrderId());
         byte[] failBytes = failPayload.getBytes(StandardCharsets.UTF_8);
-        paymentService.processWebhook(failBytes, calculateSignature(failBytes));
+        paymentService.processWebhook(failBytes, calculateSignature(failBytes), failEventId);
 
         // State must remain COMPLETED
         PaymentTransaction txAfterLateFail = paymentTransactionRepository.findByPaymentOrderId(orderResp.getPaymentOrderId()).orElseThrow();

@@ -43,12 +43,28 @@ public class CustomQuoteRequestController {
             @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
             @RequestHeader(value = "X-User-Email", required = false) String headerUserEmail,
             @RequestHeader(value = "X-User-Name", required = false) String headerUserName,
-            @RequestHeader(value = "X-User-Phone", required = false) String headerUserPhone) throws IOException {
+            @RequestHeader(value = "X-User-Phone", required = false) String headerUserPhone,
+            @RequestHeader(value = "X-User-Role", required = false) String headerUserRole) throws IOException {
 
-        String name = headerUserName != null && !headerUserName.isBlank() ? headerUserName.trim() : (payload.name() != null ? payload.name().trim() : null);
+        boolean isCustomer = "ROLE_CUSTOMER".equals(headerUserRole);
+        if (!isCustomer) {
+            headerUserId = null;
+            headerUserEmail = null;
+            headerUserName = null;
+        }
+        if (headerUserName != null) {
+            try {
+                headerUserName = java.net.URLDecoder.decode(headerUserName, java.nio.charset.StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException ex) {
+                headerUserName = null;
+            }
+        }
+        String name = payload.name() != null && !payload.name().isBlank() ? payload.name().trim()
+                : (headerUserName != null && !headerUserName.isBlank() ? headerUserName.trim() : null);
         String email = headerUserEmail != null && !headerUserEmail.isBlank() ? headerUserEmail.trim() : (payload.email() != null ? payload.email().trim() : null);
         String phone = headerUserPhone != null && !headerUserPhone.isBlank() ? headerUserPhone.trim() : (payload.phone() != null ? payload.phone().trim() : null);
-        Long customerId = headerUserId != null ? headerUserId : payload.customerAccountId();
+        // Ownership always comes from the signed-in identity, never from the form
+        Long customerId = headerUserId;
 
         if (name == null || name.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Name is required.");
@@ -89,12 +105,12 @@ public class CustomQuoteRequestController {
 
     @GetMapping("/customer/quotes")
     public List<CustomerQuoteResponse> getCustomerQuotes(
-            @RequestParam(value = "customerId", required = false) Long customerIdParam,
-            @RequestHeader(value = "X-User-Id", required = false) Long headerUserId) {
-        Long customerId = headerUserId != null ? headerUserId : customerIdParam;
-        if (customerId == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Customer ID is required.");
+            @RequestHeader(value = "X-User-Id", required = false) Long headerUserId,
+            @RequestHeader(value = "X-User-Role", required = false) String headerUserRole) {
+        if (!"ROLE_CUSTOMER".equals(headerUserRole) || headerUserId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please sign in.");
         }
+        Long customerId = headerUserId;
         return requests.findAllByCustomerAccountIdAndDeletedFalseOrderByCreatedAtDesc(customerId).stream()
                 .map(quote -> new CustomerQuoteResponse(quote.getReferenceCode(), quote.getProductType(), quote.getDescription(),
                         quote.getQuantity(), quote.getPreferredColor(), quote.getAdditionalNotes(), quote.getStatus(),
@@ -102,7 +118,10 @@ public class CustomQuoteRequestController {
     }
 
     @GetMapping("/admin/custom-requests")
-    public List<QuoteRequestResponse> list(@RequestParam(defaultValue = "false") boolean deleted) {
+    public List<QuoteRequestResponse> list(
+            @RequestHeader(value = "X-User-Role", required = false) String adminRoleHeader,
+            @RequestParam(defaultValue = "false") boolean deleted) {
+        requireAdmin(adminRoleHeader);
         List<CustomQuoteRequest> results = deleted
                 ? requests.findAllByDeletedTrueOrderByDeletedAtDesc()
                 : requests.findAllByDeletedFalseOrderByCreatedAtDesc();
@@ -110,7 +129,10 @@ public class CustomQuoteRequestController {
     }
 
     @PatchMapping("/admin/custom-requests/{id}/delete")
-    public QuoteRequestResponse delete(@PathVariable Long id) {
+    public QuoteRequestResponse delete(
+            @RequestHeader(value = "X-User-Role", required = false) String adminRoleHeader,
+            @PathVariable Long id) {
+        requireAdmin(adminRoleHeader);
         CustomQuoteRequest request = requests.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quote request not found."));
         request.setDeleted(true);
@@ -119,7 +141,10 @@ public class CustomQuoteRequestController {
     }
 
     @PatchMapping("/admin/custom-requests/{id}/restore")
-    public QuoteRequestResponse restore(@PathVariable Long id) {
+    public QuoteRequestResponse restore(
+            @RequestHeader(value = "X-User-Role", required = false) String adminRoleHeader,
+            @PathVariable Long id) {
+        requireAdmin(adminRoleHeader);
         CustomQuoteRequest request = requests.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quote request not found."));
         request.setDeleted(false);
@@ -128,7 +153,10 @@ public class CustomQuoteRequestController {
     }
 
     @PatchMapping("/admin/custom-requests/{id}/status")
-    public QuoteRequestResponse updateStatus(@PathVariable Long id, @RequestBody StatusUpdate update) {
+    public QuoteRequestResponse updateStatus(
+            @RequestHeader(value = "X-User-Role", required = false) String adminRoleHeader,
+            @PathVariable Long id, @RequestBody StatusUpdate update) {
+        requireAdmin(adminRoleHeader);
         CustomQuoteRequest request = requests.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quote request not found."));
         QuoteStatus previousStatus = request.getStatus();
@@ -145,7 +173,10 @@ public class CustomQuoteRequestController {
     }
 
     @GetMapping("/admin/custom-requests/{id}/attachment")
-    public ResponseEntity<Resource> downloadAttachment(@PathVariable Long id) {
+    public ResponseEntity<Resource> downloadAttachment(
+            @RequestHeader(value = "X-User-Role", required = false) String adminRoleHeader,
+            @PathVariable Long id) {
+        requireAdmin(adminRoleHeader);
         CustomQuoteRequest request = requests.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Quote request not found."));
         if (request.getAttachmentStorageName() == null) {
@@ -195,4 +226,10 @@ public class CustomQuoteRequestController {
             boolean deleted, LocalDateTime deletedAt) {}
     public record CustomerQuoteResponse(String referenceCode, String productType, String description, int quantity,
             String preferredColor, String additionalNotes, QuoteStatus status, LocalDateTime createdAt, LocalDate requiredDate) {}
+
+    private static void requireAdmin(String role) {
+        if (!"ROLE_ADMIN".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin access required.");
+        }
+    }
 }

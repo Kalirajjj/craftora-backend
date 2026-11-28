@@ -1,7 +1,7 @@
 package com.craftora.payment;
 
 import com.craftora.payment.controller.PaymentController;
-import com.craftora.payment.model.PaymentRequestDto;
+import com.craftora.payment.model.CreatePaymentOrderDto;
 import com.craftora.payment.model.PaymentTransaction;
 import com.craftora.payment.repository.PaymentTransactionRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,29 +35,22 @@ class PaymentControllerSecurityTests {
     }
 
     @Test
-    void testUnauthenticatedCannotProcessPayment() {
-        PaymentRequestDto dto = new PaymentRequestDto();
+    void testCustomerCannotCreatePaymentOrderDirectly() {
+        // Only checkout (order-service) may create payment orders, with the server-calculated total.
+        CreatePaymentOrderDto dto = new CreatePaymentOrderDto();
         dto.setOrderId(1002L);
-        dto.setAmount(new BigDecimal("199.00"));
-        dto.setPaymentMethod("CARD");
+        dto.setAmount(new BigDecimal("1.00"));
+        dto.setCurrency("INR");
 
-        ResponseEntity<?> response = paymentController.processPayment(null, null, dto);
-        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        ResponseEntity<?> response = paymentController.createPaymentOrder("ROLE_CUSTOMER", dto);
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
     }
 
     @Test
-    void testPaymentBindsToAuthenticatedUserIdNotSpoofedBodyId() {
-        PaymentRequestDto dto = new PaymentRequestDto();
-        dto.setOrderId(1003L);
-        dto.setCustomerAccountId(999L); // Spoofed ID in body
-        dto.setAmount(new BigDecimal("299.00"));
-        dto.setPaymentMethod("UPI");
-
-        ResponseEntity<?> response = paymentController.processPayment("101", "ROLE_CUSTOMER", dto);
-        assertEquals(HttpStatus.CREATED, response.getStatusCode());
-        PaymentTransaction created = (PaymentTransaction) response.getBody();
-        assertNotNull(created);
-        assertEquals(101L, created.getCustomerAccountId(), "Customer account ID must be enforced as authenticated user ID 101, ignoring body spoof 999");
+    void testProcessPaymentEndpointRemoved() {
+        boolean exists = java.util.Arrays.stream(PaymentController.class.getDeclaredMethods())
+                .anyMatch(m -> m.getName().equals("processPayment"));
+        assertFalse(exists, "POST /api/payments/process must not exist: it let customers mark orders paid for free");
     }
 
     @Test

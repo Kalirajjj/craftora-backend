@@ -45,7 +45,8 @@ class ApiGatewayTimeoutTests {
                 "http://localhost:8083",
                 "http://localhost:8084",
                 "http://localhost:8085",
-                "http://localhost:8086"
+                "http://localhost:8086",
+                new com.craftora.gateway.config.InternalServiceSecret("test-only-internal-secret-not-for-production")
         );
 
         HttpClient mockClient = mock(HttpClient.class);

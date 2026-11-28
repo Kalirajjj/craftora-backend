@@ -5,7 +5,10 @@ import com.craftora.user.model.CustomerAccount;
 import com.craftora.user.model.CustomerAddress;
 import com.craftora.user.repository.CustomerAccountRepository;
 import com.craftora.user.repository.CustomerAddressRepository;
+import com.craftora.user.service.CustomerDeletionService;
 import java.util.List;
+import java.util.Map;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,10 +20,27 @@ import org.springframework.web.server.ResponseStatusException;
 public class CustomerAccountController {
     private final CustomerAccountRepository accounts;
     private final CustomerAddressRepository addresses;
+    private final CustomerDeletionService deletion;
 
-    public CustomerAccountController(CustomerAccountRepository accounts, CustomerAddressRepository addresses) {
+    public CustomerAccountController(CustomerAccountRepository accounts, CustomerAddressRepository addresses,
+                                     CustomerDeletionService deletion) {
         this.accounts = accounts;
         this.addresses = addresses;
+        this.deletion = deletion;
+    }
+
+    /** Customer deletes their own account (refused while an order or custom print request is in progress). */
+    @DeleteMapping("/account")
+    public ResponseEntity<Void> deleteAccount(Authentication auth) {
+        deletion.deleteAccount(customer(auth));
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Send the reason as {"message": "..."} so the account page can show it. */
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> onStatus(ResponseStatusException ex) {
+        return ResponseEntity.status(ex.getStatusCode())
+                .body(Map.of("message", ex.getReason() == null ? "Request failed." : ex.getReason()));
     }
 
     @GetMapping("/profile")

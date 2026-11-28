@@ -36,7 +36,7 @@ public class PaymentOutboxWorker {
     public PaymentOutboxWorker(
             PaymentOutboxRepository paymentOutboxRepository,
             @Value("${services.order.url:http://localhost:8084}") String orderServiceUrl,
-            @Value("${internal.service.secret:craftora_internal_secret_dev}") String internalSecret) {
+            @Value("${internal.service.secret}") String internalSecret) {
         this(paymentOutboxRepository, PaymentService.createOrderRestClient(orderServiceUrl), internalSecret);
     }
 

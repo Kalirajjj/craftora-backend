@@ -30,11 +30,30 @@ public class Product {
     @JsonProperty("image")
     private String imageUrl;
 
+    @Column(name = "image_public_id")
+    private String imagePublicId;
+
     private String category;
+
+    /** The admin-managed category (product_categories.id). The name above is kept in step with it. */
+    @Column(name = "category_id")
+    private Long categoryId;
 
     private String badge;
 
+    // Old admin-entered rating column. Kept so existing data is untouched, but never shown:
+    // customers see the real average of approved reviews instead.
+    @Column(name = "rating")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private BigDecimal legacyRating;
+
+    /** Average of APPROVED customer reviews, filled in when the product is read. Null if none. */
+    @jakarta.persistence.Transient
     private BigDecimal rating;
+
+    /** Number of APPROVED customer reviews, filled in when the product is read. */
+    @jakarta.persistence.Transient
+    private Long reviewCount = 0L;
 
     private Boolean featured = false;
 
@@ -54,6 +73,15 @@ public class Product {
     @Column(name = "color", nullable = false)
     private List<String> availableColors = new ArrayList<>();
 
+    /** Details the customer must enter when buying (e.g. the name for a keychain), in display order. */
+    @ElementCollection
+    @CollectionTable(
+            name = "product_customization_fields",
+            joinColumns = @JoinColumn(name = "product_id")
+    )
+    @OrderColumn(name = "position")
+    private List<CustomizationField> customizationFields = new ArrayList<>();
+
     @Column(name = "created_at", updatable = false)
     private java.time.LocalDateTime createdAt;
 
@@ -71,9 +99,6 @@ public class Product {
         if (this.slug == null || this.slug.isBlank()) {
             this.slug = generateSlug(this.name);
         }
-        if (this.rating == null) {
-            this.rating = new BigDecimal("5.0");
-        }
         if (this.inStock == null) {
             this.inStock = true;
         }
@@ -86,9 +111,6 @@ public class Product {
     public void preUpdate() {
         if (this.slug == null || this.slug.isBlank()) {
             this.slug = generateSlug(this.name);
-        }
-        if (this.rating == null) {
-            this.rating = new BigDecimal("5.0");
         }
         if (this.inStock == null) {
             this.inStock = true;
@@ -131,14 +153,21 @@ public class Product {
     public String getImageUrl() { return imageUrl; }
     public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
 
+    public String getImagePublicId() { return imagePublicId; }
+    public void setImagePublicId(String imagePublicId) { this.imagePublicId = imagePublicId; }
+
     public String getCategory() { return category; }
     public void setCategory(String category) { this.category = category; }
+    public Long getCategoryId() { return categoryId; }
+    public void setCategoryId(Long categoryId) { this.categoryId = categoryId; }
 
     public String getBadge() { return badge; }
     public void setBadge(String badge) { this.badge = badge; }
 
     public BigDecimal getRating() { return rating; }
     public void setRating(BigDecimal rating) { this.rating = rating; }
+    public Long getReviewCount() { return reviewCount; }
+    public void setReviewCount(Long reviewCount) { this.reviewCount = reviewCount; }
 
     public Boolean getFeatured() { return featured; }
     public void setFeatured(Boolean featured) { this.featured = featured; }
@@ -155,6 +184,11 @@ public class Product {
     public List<String> getAvailableColors() { return availableColors; }
     public void setAvailableColors(List<String> availableColors) {
         this.availableColors = availableColors == null ? new ArrayList<>() : new ArrayList<>(availableColors);
+    }
+
+    public List<CustomizationField> getCustomizationFields() { return customizationFields; }
+    public void setCustomizationFields(List<CustomizationField> customizationFields) {
+        this.customizationFields = customizationFields == null ? new ArrayList<>() : new ArrayList<>(customizationFields);
     }
 
     public List<ProductImage> getImages() { return images; }

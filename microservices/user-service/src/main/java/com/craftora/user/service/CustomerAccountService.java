@@ -36,6 +36,10 @@ public class CustomerAccountService {
     private final String frontendUrl;
     private final String fromAddress;
     private final String smtpHost;
+    private LoginThrottle loginThrottle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setLoginThrottle(LoginThrottle loginThrottle) { this.loginThrottle = loginThrottle; }
 
     public CustomerAccountService(CustomerAccountRepository accounts, CustomerSessionRepository sessions,
             CustomerActionTokenRepository actionTokens, PasswordEncoder passwords,
@@ -62,18 +66,64 @@ public class CustomerAccountService {
         if (fullName == null || fullName.isBlank() || fullName.trim().length() > 120) {
             throw badRequest("Enter your name (up to 120 characters).");
         }
-        if (password == null || password.length() < 12 || password.length() > 72) {
+        // The password is now chosen on the email link page (completeRegistration). A password sent here
+        // (older app versions) is still accepted.
+        boolean hasPassword = password != null && !password.isEmpty();
+        if (hasPassword && (password.length() < 12 || password.length() > 72)) {
             throw badRequest("Password must be between 12 and 72 characters.");
         }
         if (phone != null && phone.length() > 40) {
             throw badRequest("Phone number is too long.");
         }
-        if (accounts.existsByEmailIgnoreCase(email)) {
+        CustomerAccount existing = accounts.findByEmailIgnoreCase(email).orElse(null);
+        if (existing != null && existing.isVerified()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this email already exists.");
         }
+        if (existing != null) {
+            // Not finished yet: update the details and send a fresh link.
+            existing.setFullName(fullName.trim());
+            existing.setPhone(clean(phone));
+            if (hasPassword) existing.changePasswordHash(passwords.encode(password));
+            sendActionLink(existing, "VERIFY_EMAIL", "Finish creating your Craftora 3D account", "account/verify");
+            return;
+        }
 
-        CustomerAccount customer = accounts.save(new CustomerAccount(email, passwords.encode(password), fullName.trim(), clean(phone)));
-        sendActionLink(customer, "VERIFY_EMAIL", "Verify your Craftora 3D account", "account/verify");
+        String initialHash = passwords.encode(hasPassword ? password : randomSecret()); // unusable until the customer sets one
+        CustomerAccount customer = accounts.save(new CustomerAccount(email, initialHash, fullName.trim(), clean(phone)));
+        sendActionLink(customer, "VERIFY_EMAIL", "Finish creating your Craftora 3D account", "account/verify");
+    }
+
+    /** Email link page: whose account this link is for (name and email), without using up the link. */
+    @Transactional(readOnly = true)
+    public CustomerAccount pendingRegistration(String token) {
+        return findActionToken(token, "VERIFY_EMAIL").getCustomer();
+    }
+
+    /** Email link page: the customer sets their password, the account is confirmed and they're signed in. */
+    @Transactional
+    public LoginResult completeRegistration(String token, String password) {
+        if (password == null || password.length() < 12 || password.length() > 72) {
+            throw badRequest("Password must be between 12 and 72 characters.");
+        }
+        CustomerActionToken action = findActionToken(token, "VERIFY_EMAIL");
+        CustomerAccount customer = action.getCustomer();
+        customer.changePasswordHash(passwords.encode(password));
+        customer.setVerified(true);
+        actionTokens.deleteByTokenHash(hash(token));
+        sessions.deleteByCustomerId(customer.getId());
+        return newSession(customer);
+    }
+
+    private static String randomSecret() {
+        byte[] bytes = new byte[32];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private LoginResult newSession(CustomerAccount customer) {
+        String token = randomSecret();
+        sessions.save(new CustomerSession(customer, hash(token), LocalDateTime.now().plusDays(7)));
+        return new LoginResult(token, customer);
     }
 
     @Transactional
@@ -86,11 +136,17 @@ public class CustomerAccountService {
 
     @Transactional
     public LoginResult login(String emailValue, String password) {
-        CustomerAccount customer = accounts.findByEmailIgnoreCase(normalizeEmail(emailValue))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email or password is incorrect."));
-        if (!passwords.matches(password == null ? "" : password, customer.getPasswordHash())) {
+        String email = normalizeEmail(emailValue);
+        if (loginThrottle != null && loginThrottle.isLocked("customer", email)) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Too many failed sign-in attempts. Please wait 15 minutes or reset your password.");
+        }
+        CustomerAccount customer = accounts.findByEmailIgnoreCase(email).orElse(null);
+        if (customer == null || !passwords.matches(password == null ? "" : password, customer.getPasswordHash())) {
+            if (loginThrottle != null) loginThrottle.recordFailure("customer", email);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email or password is incorrect.");
         }
+        if (loginThrottle != null) loginThrottle.recordSuccess("customer", email);
         if (!customer.isVerified()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Verify your email before signing in.");
         }
@@ -155,13 +211,13 @@ public class CustomerAccountService {
         actionTokens.save(new CustomerActionToken(customer, hash(token), purpose, LocalDateTime.now().plusHours(24)));
         String actionUrl = frontendUrl + "/" + route + "?token=" + token;
         boolean verification = "VERIFY_EMAIL".equals(purpose);
-        String actionLabel = verification ? "Verify email address" : "Reset password";
+        String actionLabel = verification ? "Set password & finish" : "Reset password";
         String heading = verification ? "Welcome to Craftora 3D" : "Reset your password";
         String intro = verification
-                ? "Thanks for creating an account. Confirm your email address to get started."
+                ? "Thanks for signing up. Click the button below to confirm your email and set your password. Your account is ready as soon as you do."
                 : "We received a request to reset the password for your Craftora 3D account.";
         String expiryNote = verification
-                ? "This verification link expires in 24 hours."
+                ? "This link expires in 24 hours."
                 : "This password reset link expires in 24 hours.";
         String safeName = escapeHtml(customer.getFullName());
         String safeUrl = escapeHtml(actionUrl);
